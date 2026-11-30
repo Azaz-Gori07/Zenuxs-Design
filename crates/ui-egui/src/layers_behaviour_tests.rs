@@ -194,7 +194,7 @@ fn expanding_collapsing_and_revealing() {
     // Alt-click on a disclosure arrow opens everything inside (silent, pinned); again closes it.
     let row = u.row_at(f);
     // The arrow sits at the row's left, after the panel's inset.
-    let arrow = Pos2::new(74.0, row.y);
+    let arrow = Pos2::new(18.0, row.y);
     click(&mut u, arrow, ALT);
     assert!(u.app.ui.expanded.contains(&f) && u.app.ui.expanded.contains(&g), "silent: Alt-click on an arrow expands every layer inside (pinned)");
     click(&mut u, arrow, ALT);
@@ -221,8 +221,8 @@ fn expanding_collapsing_and_revealing() {
 #[test]
 fn sweeping_across_eyes_and_padlocks_sets_several_layers() {
     let (mut u, [a, b, c, d]) = four();
-    // The eye and padlock are at the row's right end (the left panel spans 56…296).
-    let (eye, padlock) = (272.0, 250.0);
+    // The eye and padlock are at the row's right end (the left panel spans 0…240).
+    let (eye, padlock) = (216.0, 194.0);
     let (rd, rb) = (u.row_at(d), u.row_at(b));
     let steps = u.app.session.undo_depth().0;
     let from = Pos2::new(eye, rd.y);
@@ -268,7 +268,7 @@ fn the_padlock_of_a_layer_in_a_locked_frame_is_inert() {
     let steps = u.app.session.undo_depth();
     let r = u.row_at(child);
     // The padlock column (see the sweep test above).
-    click(&mut u, Pos2::new(250.0, r.y), Modifiers::NONE);
+    click(&mut u, Pos2::new(194.0, r.y), Modifiers::NONE);
     assert!(!u.app.session.doc().unwrap().node(child).unwrap().locked, "the child's padlock doesn't lock it");
     assert_eq!(u.app.session.undo_depth(), steps, "and adds no undo step");
 }
@@ -288,7 +288,7 @@ fn a_padlock_sweep_skips_the_children_of_a_locked_frame() {
     u.frame(vec![]);
     u.app.run("select.none", json!({}));
     u.frame(vec![]);
-    let padlock = 250.0;
+    let padlock = 194.0;
     let (rs, rc) = (u.row_at(sibling), u.row_at(c1));
     let from = Pos2::new(padlock, rs.y);
     u.frame(vec![Event::PointerMoved(from)]);
@@ -339,7 +339,7 @@ fn renaming_several_layers_opens_the_rename_dialog() {
 fn page_row(u: &mut Ui, page: NodeId, back: NodeId) -> Pos2 {
     u.app.session.execute("page.select", &json!({"id": back})).unwrap();
     u.frame(vec![]);
-    for y in (90..400).step_by(4) {
+    for y in (150..400).step_by(4) {
         let p = Pos2::new(150.0, y as f32);
         u.button(p, true);
         u.button(p, false);
@@ -363,7 +363,7 @@ fn pages_search_button_opens_the_filter_and_escape_clears_it() {
     let mut u = Ui::new(s);
 
     // The search icon in the Pages header opens the page-name field, not Find and Replace.
-    click(&mut u, Pos2::new(246.0, 124.0), Modifiers::NONE);
+    click(&mut u, Pos2::new(190.0, 124.0), Modifiers::NONE);
     assert!(u.app.ui.page_search, "the Pages search is open");
     assert!(u.app.ui.find.is_none(), "page search does not open Find and Replace");
     u.frame(vec![Event::Text("COMPON".into())]);
@@ -396,7 +396,7 @@ fn escape_in_the_pages_search_does_not_reach_the_canvas() {
     let r = rect(&mut s, "r", 0.0, None);
     s.execute("select.set", &json!({"ids": [r]})).unwrap();
     let mut u = Ui::new(s);
-    click(&mut u, Pos2::new(246.0, 124.0), Modifiers::NONE);
+    click(&mut u, Pos2::new(190.0, 124.0), Modifiers::NONE);
     assert!(u.app.ui.page_search);
     u.frame(vec![Event::Text("x".into())]);
     u.frame(vec![Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }]);

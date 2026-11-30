@@ -76,6 +76,9 @@ impl FigApp {
     /// don't draw (#307). Checked as the frame starts (the control channel) and after the panels
     /// and shortcuts (the mode switcher, the tabs, Shift+E/Shift+D), before the canvas sees more.
     pub(super) fn end_pen_outside_design(&mut self) {
+        if self.ui.right_tab != RightTab::Chat {
+            self.ui.property_tab = self.ui.right_tab;
+        }
         if self.ui.right_tab == self.ui.last_right_tab {
             return;
         }

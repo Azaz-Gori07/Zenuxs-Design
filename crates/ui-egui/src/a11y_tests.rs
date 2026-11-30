@@ -251,7 +251,9 @@ fn arrows_walk_the_layer_rows_and_the_keyboard_follows_the_selection() {
 #[test]
 fn a_menu_opened_from_the_keyboard_takes_it_and_escape_gives_it_back() {
     let (mut u, ..) = setup();
-    f6(&mut u, false);
+    while region(&u) != Region::Toolbar {
+        f6(&mut u, false);
+    }
     for _ in 0..100 {
         if name(&u) == "Zoom" {
             break;
@@ -266,7 +268,7 @@ fn a_menu_opened_from_the_keyboard_takes_it_and_escape_gives_it_back() {
     press(&mut u, Key::Escape, Modifiers::NONE);
     u.frame(vec![]);
     assert_eq!(name(&u), "Zoom");
-    assert_eq!(region(&u), Region::Properties, "closing the menu stays in the panel");
+    assert_eq!(region(&u), Region::Toolbar, "closing the menu stays in the bar");
 }
 
 #[test]
@@ -352,8 +354,8 @@ fn every_accessibility_path_runs_with_the_tree_on_without_nested_context_locks()
         let out = u.frame_output(vec![]);
         assert!(out.platform_output.accesskit_update.is_some());
     }
-    // Properties: Tab, a field edit, the zoom menu from the keyboard and back.
-    while region(&u) != Region::Properties {
+    // Toolbar: the zoom menu from the keyboard and back, then End/Home across tools.
+    while region(&u) != Region::Toolbar {
         f6(&mut u, false);
     }
     for _ in 0..100 {
@@ -369,7 +371,7 @@ fn every_accessibility_path_runs_with_the_tree_on_without_nested_context_locks()
     press(&mut u, Key::ArrowDown, Modifiers::NONE);
     press(&mut u, Key::Escape, Modifiers::NONE);
     u.frame(vec![]);
-    // Toolbar: a flyout; layers: the arrows; the canvas; a pointer press.
+    // Toolbar flyout/end/home, layers: the arrows; the canvas; a pointer press.
     while region(&u) != Region::Toolbar {
         f6(&mut u, false);
     }

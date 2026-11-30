@@ -111,13 +111,16 @@ fn a_canvas_press_gives_arrows_back_to_nudging() {
 /// The middle of `page`'s row in the Pages list, found by clicking down the list until it opens;
 /// then back to `back`.
 fn page_row(u: &mut Ui, page: NodeId, back: NodeId) -> Pos2 {
-    for y in (90..400).step_by(4) {
+    for y in (150..400).step_by(4) {
         let p = pos2(150.0, y as f32);
         u.button(p, true);
         u.button(p, false);
+        u.app.ui.rename_page = None;
         if u.app.session.page().unwrap() == page {
             u.app.session.execute("page.select", &json!({"id": back})).unwrap();
-            u.frame(vec![]);
+            for _ in 0..45 {
+                u.frame(vec![]);
+            }
             // Rows are 32 high: aim at the middle, past the hit tolerance at its edge.
             return p + vec2(0.0, 12.0);
         }
@@ -201,6 +204,10 @@ fn delete_deletes_no_page_once_the_pages_list_is_off_screen_or_another_file_is_o
     u.frame(vec![]);
     let row = page_row(&mut u, second, first);
     let click = |u: &mut Ui| {
+        // Space consecutive clicks past egui's double-click window so a click doesn't open rename.
+        for _ in 0..35 {
+            u.frame(vec![]);
+        }
         u.button(row, true);
         u.button(row, false);
         assert!(u.app.ui.pages_focus.is_some());

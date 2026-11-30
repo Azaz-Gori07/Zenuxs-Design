@@ -322,16 +322,6 @@ impl FigApp {
         // right, the "right" (Design) panel on the left. Their ids and widths stay as they are.
         let mirrored = self.ui.mirrored;
         let side = |start: bool, id: &'static str| if start != mirrored { egui::Panel::left(id) } else { egui::Panel::right(id) };
-        if !hidden && !minimized && (!narrow || mobile == Some(MobilePanel::Left)) {
-            side(true, "left_rail")
-                .exact_size(layers::RAIL_WIDTH)
-                .resizable(false)
-                .frame(egui::Frame::NONE.fill(t.panel).stroke(egui::Stroke::new(1.0, t.border)))
-                .show(ui, |ui| {
-                    a11y::region(&mut self.ui.nav, ui, a11y::Region::Layers, egui::accesskit::Role::Navigation, i18n::tr("Sidebar"));
-                    layers::rail(self, ui)
-                });
-        }
         // The panels are as wide as asked, less in a window too small for them and the canvas.
         let left_open = !hidden && !minimized && if narrow { mobile == Some(MobilePanel::Left) } else { !self.ui.left_collapsed };
         let (left_w, right_w) = if narrow {
@@ -353,21 +343,17 @@ impl FigApp {
                 let (x, grows) = edge(ui, true, left_w);
                 edges.push(("left", x, left_w, grows));
             }
-            side(true, "left_panel")
-                .resizable(false)
-                .exact_size(left_w)
-                .frame(egui::Frame::NONE.fill(t.panel).stroke(egui::Stroke::new(1.0, t.border)))
-                .show(ui, |ui| {
-                    let label = match self.ui.left_tab {
-                        _ if self.ui.versions.open => i18n::tr("Version history"),
-                        LeftTab::File => i18n::tr("Layers"),
-                        LeftTab::Assets => i18n::tr("Assets"),
-                        LeftTab::Icons => "Icons",
-                        LeftTab::Market => "Market",
-                    };
-                    a11y::region(&mut self.ui.nav, ui, a11y::Region::Layers, egui::accesskit::Role::Pane, label);
-                    layers::left_panel(self, ui)
-                });
+            side(true, "left_panel").resizable(false).exact_size(left_w).frame(egui::Frame::NONE.fill(t.canvas)).show(ui, |ui| {
+                let label = match self.ui.left_tab {
+                    _ if self.ui.versions.open => i18n::tr("Version history"),
+                    LeftTab::File => i18n::tr("Layers"),
+                    LeftTab::Assets => i18n::tr("Assets"),
+                    LeftTab::Icons => "Icons",
+                    LeftTab::Market => "Market",
+                };
+                a11y::region(&mut self.ui.nav, ui, a11y::Region::Layers, egui::accesskit::Role::Pane, label);
+                layers::left_panel(self, ui)
+            });
         }
         self.ui.right_panel_rect = None;
         if right_open {
@@ -375,17 +361,11 @@ impl FigApp {
                 let (x, grows) = edge(ui, false, right_w);
                 edges.push(("right", x, right_w, grows));
             }
-            side(false, "right_panel")
-                .resizable(false)
-                .exact_size(right_w)
-                // No stroke: a frame's stroke is part of its margin, which would take 1 pt off
-                // each side of the panel (240 pt by default). The edge is drawn in `right_panel`.
-                .frame(egui::Frame::NONE.fill(t.panel))
-                .show(ui, |ui| {
-                    let label = right_tab_label(self.ui.right_tab);
-                    a11y::region(&mut self.ui.nav, ui, a11y::Region::Properties, egui::accesskit::Role::Pane, label);
-                    right::right_panel(self, ui)
-                });
+            side(false, "right_panel").resizable(false).exact_size(right_w).frame(egui::Frame::NONE.fill(t.canvas)).show(ui, |ui| {
+                let label = right_tab_label(self.ui.right_tab);
+                a11y::region(&mut self.ui.nav, ui, a11y::Region::Properties, egui::accesskit::Role::Pane, label);
+                right::right_panel(self, ui)
+            });
         }
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(t.canvas)).show(ui, |ui| {
             let worker = self.worker.take();

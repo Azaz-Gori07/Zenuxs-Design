@@ -116,96 +116,56 @@ impl FigApp {
     }
 }
 
-/// Draw the right panel: people, present and share controls, Design/Prototype tabs and zoom
-/// menu, then route the scroll area to comments, frame presets, design, prototype or inspect.
+/// Draw the floating Right Card: sleek `AI Studio | Properties` segmented toggle header,
+/// then route content cleanly to AI chat, comments, frame presets, design, prototype or inspect.
 pub fn right_panel(app: &mut FigApp, ui: &mut Ui) {
     let t = Tokens::get(ui.ctx());
-    // The panel's edge, drawn here: the frame has no stroke (a stroke counts as margin and would
-    // take 1 pt off each side of the panel (240 pt by default)).
     let edge = ui.max_rect();
     app.ui.right_panel_rect = Some(edge);
-    // On the side facing the canvas (its right in a mirrored window).
-    let x = if app.ui.mirrored { edge.max.x } else { edge.min.x };
-    ui.painter().vline(x, edge.y_range(), Stroke::new(1.0, t.border));
+    let card = edge.shrink2(vec2(4.0, 4.0));
+    if card.width() >= 40.0 && card.height() >= 40.0 {
+        crate::theme::paint_liquid_glass(ui.painter(), card, 14, &t, app.reduce_motion(), false);
+    }
     let w = ui.available_width();
-    // Top bar: people (you and the others in a live session), present, share.
-    let (top, _) = ui.allocate_exact_size(vec2(w, 48.0), Sense::hover());
-    // As wide as its label needs (longer in some languages).
-    let label = ui.painter().layout_no_wrap(tr("Share").to_string(), semibold(11.5), t.accent_on);
-    let sw = (label.size().x + 26.0).max(60.0);
-    let share = Rect::from_min_size(pos2(top.max.x - 14.0 - sw, top.center().y - 16.0), vec2(sw, 32.0));
-    let sresp = ui.interact(share, ui.scope_id().with("share"), Sense::click()).tip(tr("Share: live session, export"));
-    ui.painter().rect_filled(share, CornerRadius::same(16), if sresp.hovered() { t.accent_hover } else { t.accent });
-    ui.painter().galley(share.center() - label.size() / 2.0, label, t.accent_on);
-    crate::live::share_popover(app, &sresp);
-    // Play presents; its chevron opens the play menu (present, or preview in a pane).
-    let play = Rect::from_min_size(pos2(share.min.x - 50.0, top.center().y - 14.0), vec2(42.0, 28.0));
-    let (tri_r, chev_r) =
-        (Rect::from_min_max(play.min, pos2(play.max.x - 16.0, play.max.y)), Rect::from_min_max(pos2(play.max.x - 16.0, play.min.y), play.max));
-    let present_keys = crate::toolbar::pretty_shortcut(crate::shortcuts::shortcut("proto.present").unwrap_or(""));
-    let presp = ui.interact(tri_r, ui.scope_id().with("play"), Sense::click()).tip(format!("{}  {present_keys}", tr("Present")));
-    let mresp = ui.interact(chev_r, ui.scope_id().with("play_menu"), Sense::click()).tip(tr("Present or preview"));
-    if presp.hovered() || mresp.hovered() {
-        ui.painter().rect_filled(play, CornerRadius::same(5), t.hover);
-    }
-    let tri = Rect::from_center_size(play.center() - vec2(7.0, 0.0), vec2(16.0, 16.0));
-    let c = tri.center();
-    ui.painter().add(egui::Shape::closed_line(vec![c + vec2(-5.0, -7.0), c + vec2(7.0, 0.0), c + vec2(-5.0, 7.0)], Stroke::new(1.4, t.icon)));
-    icons::paint(ui.painter(), Rect::from_center_size(play.center() + vec2(12.0, 0.0), vec2(10.0, 10.0)), Icon::Chevron, t.icon_secondary);
-    crate::live::people_bar(app, ui, Rect::from_min_max(pos2(top.min.x + 12.0, top.min.y), pos2(play.min.x - 6.0, top.max.y)));
-    if presp.clicked() {
-        app.run("proto.present", json!({}));
-    }
-    menu_popup(&mresp).width(200.0).show(|ui| {
-        if menu_item(ui, tr("Present"), &present_keys) {
-            app.run("proto.present", json!({}));
-            ui.close();
-        }
-        let (label, cmd) = if app.ui.preview.is_some() { (tr("Close preview"), "proto.closePreview") } else { (tr("Preview"), "proto.preview") };
-        if menu_item(ui, label, "") {
-            app.run(cmd, json!({}));
-            ui.close();
-        }
-    });
-    // Tabs row.
-    let (tabs, _) = ui.allocate_exact_size(vec2(w, 40.0), Sense::hover());
-    ui.painter().line_segment([tabs.left_top(), tabs.right_top()], Stroke::new(1.0, t.border));
-    let mut x = tabs.min.x + 8.0;
-    for (tab, label) in [(RightTab::Design, tr("Design")), (RightTab::Prototype, tr("Prototype")), (RightTab::Chat, crate::chat::tab_label())] {
-        let galley = ui.painter().layout_no_wrap(label.into(), semibold(11.0), t.text);
-        let r = Rect::from_min_size(pos2(x, tabs.center().y - 12.0), vec2(galley.size().x + 16.0, 24.0));
-        let resp = ui.interact(r, ui.scope_id().with(("rtab", label)), Sense::click());
-        let active = app.ui.right_tab == tab;
+
+    // Two-tab segmented capsule: AI Studio | Properties (matches Image 1, zero duplicate bars).
+    let (tabs, _) = ui.allocate_exact_size(vec2(w, 42.0), Sense::hover());
+    let track = Rect::from_min_size(pos2(tabs.min.x + 12.0, tabs.center().y - 14.0), vec2((w - 24.0).max(40.0), 28.0));
+    ui.painter().rect_filled(track, CornerRadius::same(14), t.field);
+    ui.painter().rect_stroke(track, CornerRadius::same(14), Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
+
+    let prop_target = if app.ui.property_tab == RightTab::Chat { RightTab::Design } else { app.ui.property_tab };
+    let segments = [(true, crate::chat::tab_label(), RightTab::Chat), (false, tr("Properties"), prop_target)];
+    let seg_w = ((track.width() - 4.0) / 2.0).max(20.0);
+    for (idx, (is_ai, label, target_tab)) in segments.into_iter().enumerate() {
+        let r = Rect::from_min_size(pos2(track.min.x + 2.0 + idx as f32 * seg_w, track.min.y + 2.0), vec2(seg_w, 24.0));
+        let active = if is_ai { app.ui.right_tab == RightTab::Chat } else { app.ui.right_tab != RightTab::Chat };
+        let resp = ui.interact(r, ui.scope_id().with(("rtoggle", idx)), Sense::click());
         a11y::tab(&resp, label, active);
         if active {
-            ui.painter().rect_filled(r, CornerRadius::same(8), t.selected_row);
-            ui.painter().rect_stroke(r, CornerRadius::same(8), Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
+            ui.painter().rect_filled(r, CornerRadius::same(12), t.accent);
+        } else if resp.hovered() {
+            ui.painter().rect_filled(r, CornerRadius::same(12), t.hover);
         }
-        ui.painter().galley(pos2(r.min.x + 8.0, r.center().y - galley.size().y / 2.0), galley, if active { t.text } else { t.text_secondary });
-        if resp.clicked() {
-            if app.ui.right_tab != tab {
-                crate::proto_panel::open_editor(ui.ctx(), None);
+        let col = if active {
+            t.accent_on
+        } else if resp.hovered() {
+            t.text
+        } else {
+            t.text_secondary
+        };
+        ui.painter().text(r.center(), Align2::CENTER_CENTER, label, semibold(11.5), col);
+        if resp.clicked() && !active {
+            crate::proto_panel::open_editor(ui.ctx(), None);
+            app.ui.right_tab = target_tab;
+            if is_ai {
+                app.ui.chat.focus_draft = true;
             }
-            app.ui.right_tab = tab;
         }
-        x = r.max.x + 2.0;
     }
-    // Zoom menu.
-    let zoom = app.session.ds().map(|d| d.view.zoom).unwrap_or(1.0);
-    let zr = Rect::from_min_size(pos2(tabs.max.x - 64.0, tabs.center().y - 12.0), vec2(56.0, 24.0));
-    let zresp = ui.interact(zr, ui.scope_id().with("zoommenu"), Sense::click());
-    // The value is only spelled out while a screen reader reads the tree.
-    let value = if a11y::active(&zresp.ctx) { format!("{}%", (zoom * 100.0).round()) } else { String::new() };
-    a11y::combo(&zresp, tr("Zoom"), &value, a11y::menu_open(&zresp));
-    if zresp.hovered() {
-        ui.painter().rect_filled(zr, CornerRadius::same(5), t.hover);
-    }
-    ui.painter().text(pos2(zr.min.x + 6.0, zr.center().y), Align2::LEFT_CENTER, format!("{}%", (zoom * 100.0).round()), regular(11.0), t.text);
-    icons::paint(ui.painter(), Rect::from_center_size(pos2(zr.max.x - 9.0, zr.center().y), vec2(10.0, 10.0)), Icon::Chevron, t.icon_secondary);
-    show_zoom_menu(app, &zresp);
-    ui.painter().line_segment([tabs.left_bottom(), tabs.right_bottom()], Stroke::new(1.0, t.border));
-    // The AI tab keeps the rest of the panel's height and scrolls inside its own transcript: an
-    // outer scroll area here would stack two scrollbars on one panel and push the composer off it.
+    ui.painter().line_segment([pos2(card.min.x + 8.0, tabs.max.y), pos2(card.max.x - 8.0, tabs.max.y)], Stroke::new(1.0, t.border));
+
+    // The AI tab keeps the rest of the panel's height and scrolls inside its own transcript.
     if app.ui.right_tab == RightTab::Chat && app.session.tool.tool != figcraft_engine::ToolId::Comment {
         crate::chat::panel(app, ui);
         return;

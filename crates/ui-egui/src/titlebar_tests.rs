@@ -72,8 +72,8 @@ fn window_button(k: usize) -> Pos2 {
     pos2(SIZE.x - 46.0 * (3 - k) as f32 + 23.0, crate::tabs::HEIGHT / 2.0)
 }
 
-/// Empty title bar space, right of the tabs.
-const EMPTY: Pos2 = pos2(800.0, 20.0);
+/// Empty title bar space between the left capsule and top-center mode pill.
+const EMPTY: Pos2 = pos2(530.0, 24.0);
 
 #[test]
 fn window_buttons_minimise_maximise_and_close() {

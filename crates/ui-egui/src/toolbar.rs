@@ -31,8 +31,8 @@ const PAD: f32 = 8.0;
 const GAP: f32 = 8.0;
 /// The divider's width.
 const DIVIDER: f32 = 1.0;
-/// The mode switcher's marks: smaller than the tools' (13–14 pt).
-const MODE_GLYPH: f32 = 14.0;
+/// Inline Undo · Redo · Zoom HUD width at the right end of the unified bottom capsule.
+const HUD_W: f32 = 118.0;
 
 /// `GLYPH`'s box centred in `r`.
 fn glyph_rect(r: Rect) -> Rect {
@@ -148,12 +148,12 @@ fn main_width(groups: &[Group], board: bool) -> f32 {
     let tools: f32 = groups.iter().map(|g| TOOL_CELL + if g.has_flyout() { FLYOUT_GAP + FLYOUT_W } else { 0.0 }).sum();
     // The end, and the gaps that aren't a group's own: after Actions and after the divider (and
     // between a board's two buttons, which the end counts as one item).
-    let (end, gaps) = if board { (2.0 * TOOL_CELL, 3.0) } else { (4.0 * TOOL_CELL, 2.0) };
+    let (end, gaps) = if board { (2.0 * TOOL_CELL, 3.0) } else { (HUD_W, 2.0) };
     PAD * 2.0 + tools + (groups.len() as f32 + gaps) * GAP + TOOL_CELL + DIVIDER + end
 }
 
-/// The main toolbar pill: the tool groups with their flyouts, Actions, then the
-/// Draw · Design · Prototype · Inspect mode switcher (on a board, its two buttons).
+/// The main toolbar pill: the tool groups with their flyouts, Actions, then Undo · Redo · Zoom
+/// inline (on a board, its templates and Design panel buttons).
 fn main_toolbar(app: &mut FigApp, ui: &mut Ui, canvas: Rect, t: &Tokens, board: bool) {
     let groups = if board { BOARD_GROUPS } else { GROUPS };
     let width = main_width(groups, board);
@@ -179,11 +179,9 @@ fn main_toolbar(app: &mut FigApp, ui: &mut Ui, canvas: Rect, t: &Tokens, board: 
             app.run("view.design", json!({}));
         }
     } else {
-        mode_switcher(app, ui, x, cy, t);
+        inline_hud(app, ui, x, cy, t);
     }
     ui.set_clip_rect(outer_clip);
-    let mode_rect = floating_top_mode_capsule(app, ui, canvas, t, board);
-    top_hud_capsule(app, ui, canvas, mode_rect, t);
     help_button(app, ui, canvas, rect, t);
 }
 
@@ -278,55 +276,63 @@ fn actions_button(app: &mut FigApp, ui: &mut Ui, x: f32, cy: f32, t: &Tokens) ->
     x + TOOL_CELL + GAP
 }
 
-/// The mode switcher from `x`: Draw · Design · Prototype · Inspect (code).
-fn mode_switcher(app: &mut FigApp, ui: &mut Ui, x: f32, cy: f32, t: &Tokens) {
-    let modes = [(Icon::Pencil, tr("Draw")), (Icon::Frame, tr("Design")), (Icon::Prototype, tr("Prototype")), (Icon::Code, tr("Inspect"))];
-    let active = match app.ui.right_tab {
-        crate::RightTab::Design if app.session.tool.tool == ToolId::Pencil => 0,
-        crate::RightTab::Design => 1,
-        crate::RightTab::Prototype => 2,
-        crate::RightTab::Inspect => 3,
-        crate::RightTab::Chat => 4,
-    };
-    let seg = Rect::from_min_size(pos2(x, cy - TOOL_CELL / 2.0), vec2(4.0 * TOOL_CELL, TOOL_CELL));
-    ui.painter().rect_filled(seg, CornerRadius::same(9), t.field);
-    for (i, (icon, tip)) in modes.iter().enumerate() {
-        let r = Rect::from_min_size(pos2(seg.min.x + i as f32 * TOOL_CELL, seg.min.y), vec2(TOOL_CELL, TOOL_CELL));
-        let resp = ui.interact(r, ui.scope_id().with(("mode", i)), Sense::click()).on_hover_text(*tip);
-        a11y::toggle(&resp, tip, i == active);
-        if i == active {
-            ui.painter().rect_filled(r.shrink(2.0), CornerRadius::same(7), t.accent);
-        } else if resp.hovered() {
-            ui.painter().rect_filled(r.shrink(2.0), CornerRadius::same(7), t.hover);
-        }
-        icons::paint(
-            ui.painter(),
-            Rect::from_center_size(r.center(), vec2(MODE_GLYPH, MODE_GLYPH)),
-            *icon,
-            if i == active { t.accent_on } else { t.icon_secondary },
-        );
-        if resp.clicked() {
-            pick_mode(app, i);
-        }
-    }
-}
+/// Inline Undo · Redo · Zoom % controls at the right end of the unified bottom capsule (`HUD_W` wide).
+fn inline_hud(app: &mut FigApp, ui: &mut Ui, x: f32, cy: f32, t: &Tokens) {
+    let zoom = app.session.ds().map(|d| d.view.zoom).unwrap_or(1.0);
+    let (undo_depth, redo_depth) = app.session.undo_depth();
+    let (can_undo, can_redo) = (undo_depth > 0, redo_depth > 0);
+    let zoom_str = format!("{}%", (zoom * 100.0).round());
 
-/// Mode `i` of the switcher chosen.
-fn pick_mode(app: &mut FigApp, i: usize) {
-    match i {
-        0 => {
-            app.ui.right_tab = crate::RightTab::Design;
-            app.run("tool.set", json!({"tool": "pencil"}));
-        }
-        1 => {
-            app.ui.right_tab = crate::RightTab::Design;
-            if app.session.tool.tool == ToolId::Pencil {
-                app.run("tool.set", json!({"tool": "move"}));
-            }
-        }
-        2 => app.ui.right_tab = crate::RightTab::Prototype,
-        _ => app.ui.right_tab = crate::RightTab::Inspect,
+    let undo_r = Rect::from_min_size(pos2(x, cy - 14.0), vec2(28.0, 28.0));
+    let undo_label = crate::i18n::command("edit.undo", "Undo");
+    let undo_tip = match crate::shortcuts::shortcut("edit.undo") {
+        Some(k) => format!("{undo_label}  {}", pretty_shortcut(k)),
+        None => undo_label.into_owned(),
+    };
+    let uresp = ui.interact(undo_r, ui.scope_id().with("hud_undo"), Sense::click()).tip(undo_tip);
+    if can_undo && uresp.hovered() {
+        ui.painter().rect_filled(undo_r, CornerRadius::same(8), t.hover);
     }
+    icons::paint(
+        ui.painter(),
+        Rect::from_center_size(undo_r.center(), vec2(15.0, 15.0)),
+        Icon::Undo,
+        if can_undo { t.icon } else { t.text_tertiary },
+    );
+    if can_undo && uresp.clicked() {
+        app.run("edit.undo", json!({}));
+    }
+
+    let redo_r = Rect::from_min_size(pos2(undo_r.max.x + 2.0, cy - 14.0), vec2(28.0, 28.0));
+    let redo_label = crate::i18n::command("edit.redo", "Redo");
+    let redo_tip = match crate::shortcuts::shortcut("edit.redo") {
+        Some(k) => format!("{redo_label}  {}", pretty_shortcut(k)),
+        None => redo_label.into_owned(),
+    };
+    let rresp = ui.interact(redo_r, ui.scope_id().with("hud_redo"), Sense::click()).tip(redo_tip);
+    if can_redo && rresp.hovered() {
+        ui.painter().rect_filled(redo_r, CornerRadius::same(8), t.hover);
+    }
+    icons::paint(
+        ui.painter(),
+        Rect::from_center_size(redo_r.center(), vec2(15.0, 15.0)),
+        Icon::Redo,
+        if can_redo { t.icon } else { t.text_tertiary },
+    );
+    if can_redo && rresp.clicked() {
+        app.run("edit.redo", json!({}));
+    }
+
+    let zr = Rect::from_min_size(pos2(redo_r.max.x + 4.0, cy - 14.0), vec2(HUD_W - 62.0, 28.0));
+    let zresp = ui.interact(zr, ui.scope_id().with("hud_zoom"), Sense::click());
+    let value = if a11y::active(&zresp.ctx) { zoom_str.clone() } else { String::new() };
+    a11y::combo(&zresp, tr("Zoom"), &value, a11y::menu_open(&zresp));
+    if zresp.hovered() {
+        ui.painter().rect_filled(zr, CornerRadius::same(8), t.hover);
+    }
+    ui.painter().text(pos2(zr.min.x + 6.0, cy), Align2::LEFT_CENTER, zoom_str, crate::theme::semibold(11.0), t.text);
+    icons::paint(ui.painter(), Rect::from_center_size(pos2(zr.max.x - 9.0, cy), vec2(10.0, 10.0)), Icon::Chevron, t.icon_secondary);
+    crate::right::show_zoom_menu(app, &zresp);
 }
 
 /// The floating help button at the bottom right of the canvas.
@@ -507,148 +513,6 @@ fn pill(ui: &Ui, nav: &mut Nav, canvas: Rect, width: f32, t: &Tokens, reduce_mot
     let painter = ui.painter();
     crate::theme::paint_liquid_glass(painter, rect, 16, t, reduce_motion, true);
     rect
-}
-
-/// Floating Liquid Glass workspace mode capsule near the top center of the canvas.
-fn floating_top_mode_capsule(app: &mut FigApp, ui: &mut Ui, canvas: Rect, t: &Tokens, board: bool) -> Option<Rect> {
-    if board || app.ui.narrow || canvas.width() < 600.0 || canvas.height() < 260.0 {
-        return None;
-    }
-    // Keep clear of top canvas banners (version/branch preview).
-    if app.session.ds().is_ok_and(|d| d.preview.is_some()) {
-        return None;
-    }
-    let modes = [
-        (crate::RightTab::Design, tr("Design")),
-        (crate::RightTab::Prototype, tr("Prototype")),
-        (crate::RightTab::Inspect, "Dev Mode"),
-        (crate::RightTab::Chat, crate::chat::tab_label()),
-    ];
-    let item_heights = 26.0;
-    let pad = 5.0;
-    let gap = 4.0;
-    let mut widths = [0.0f32; 4];
-    for (idx, (_, label)) in modes.iter().enumerate() {
-        let g = ui.painter().layout_no_wrap((*label).to_owned(), crate::theme::semibold(11.5), t.text);
-        widths[idx] = g.size().x + 22.0;
-    }
-    let total_w: f32 = widths.iter().sum::<f32>() + gap * (modes.len() as f32 - 1.0) + pad * 2.0;
-    if total_w > canvas.width() - 32.0 {
-        return None;
-    }
-    let cap_rect = Rect::from_center_size(pos2(canvas.center().x, canvas.min.y + 12.0 + 18.0), vec2(total_w, 36.0));
-    // Eat press/drag on the floating capsule so clicks never fall through to canvas tools (e.g. Pen).
-    ui.interact(cap_rect, ui.scope_id().with("top_mode_pill"), Sense::CLICK | Sense::DRAG);
-    crate::theme::paint_liquid_glass(ui.painter(), cap_rect, 18, t, app.reduce_motion(), false);
-
-    let mut x = cap_rect.min.x + pad;
-    let cy = cap_rect.center().y;
-    for (idx, (tab, label)) in modes.iter().enumerate() {
-        let w = widths[idx];
-        let r = Rect::from_min_size(pos2(x, cy - item_heights / 2.0), vec2(w, item_heights));
-        let active = app.ui.right_tab == *tab;
-        let resp = ui.interact(r, ui.scope_id().with(("top_mode", idx)), Sense::click()).tip(*label);
-        if active {
-            ui.painter().rect_filled(r, CornerRadius::same(13), t.accent);
-        } else if resp.hovered() {
-            ui.painter().rect_filled(r, CornerRadius::same(13), t.hover);
-        }
-        let col = if active {
-            t.accent_on
-        } else if resp.hovered() {
-            t.text
-        } else {
-            t.text_secondary
-        };
-        ui.painter().text(r.center(), Align2::CENTER_CENTER, *label, crate::theme::semibold(11.5), col);
-        if resp.clicked() {
-            if *tab == crate::RightTab::Design && app.session.tool.tool == ToolId::Pencil {
-                app.run("tool.set", json!({"tool": "move"}));
-            }
-            if app.ui.right_tab != *tab {
-                crate::proto_panel::open_editor(ui.ctx(), None);
-            }
-            app.ui.right_tab = *tab;
-            if *tab == crate::RightTab::Chat {
-                app.ui.chat.focus_draft = true;
-            }
-        }
-        x += w + gap;
-    }
-    Some(cap_rect)
-}
-
-/// Floating Liquid Glass top-right canvas HUD (`Undo | Redo | Zoom %`).
-fn top_hud_capsule(app: &mut FigApp, ui: &mut Ui, canvas: Rect, mode_rect: Option<Rect>, t: &Tokens) {
-    if app.ui.narrow || canvas.height() < 260.0 || app.session.ds().is_ok_and(|d| d.preview.is_some()) {
-        return;
-    }
-    let zoom = app.session.ds().map(|d| d.view.zoom).unwrap_or(1.0);
-    let (undo_depth, redo_depth) = app.session.undo_depth();
-    let (can_undo, can_redo) = (undo_depth > 0, redo_depth > 0);
-    let zoom_str = format!("{}%", (zoom * 100.0).round());
-    let hud_w = 128.0;
-    let min_x = mode_rect.map_or(canvas.min.x + 14.0, |m| m.max.x + 12.0);
-    let left_x = canvas.max.x - 14.0 - hud_w;
-    if left_x < min_x {
-        return;
-    }
-    let hud = Rect::from_min_size(pos2(left_x, canvas.min.y + 12.0), vec2(hud_w, 36.0));
-    ui.interact(hud, ui.scope_id().with("hud_pill"), Sense::CLICK | Sense::DRAG);
-    crate::theme::paint_liquid_glass(ui.painter(), hud, 18, t, app.reduce_motion(), false);
-
-    let cy = hud.center().y;
-    let undo_r = Rect::from_min_size(pos2(hud.min.x + 6.0, cy - 14.0), vec2(28.0, 28.0));
-    let undo_label = crate::i18n::command("edit.undo", "Undo");
-    let undo_tip = match crate::shortcuts::shortcut("edit.undo") {
-        Some(k) => format!("{undo_label}  {}", pretty_shortcut(k)),
-        None => undo_label.to_string(),
-    };
-    let uresp = ui.interact(undo_r, ui.scope_id().with("hud_undo"), Sense::click()).tip(undo_tip);
-    if can_undo && uresp.hovered() {
-        ui.painter().rect_filled(undo_r, CornerRadius::same(10), t.hover);
-    }
-    icons::paint(
-        ui.painter(),
-        Rect::from_center_size(undo_r.center(), vec2(15.0, 15.0)),
-        Icon::Undo,
-        if can_undo { t.icon } else { t.text_tertiary },
-    );
-    if can_undo && uresp.clicked() {
-        app.run("edit.undo", json!({}));
-    }
-
-    let redo_r = Rect::from_min_size(pos2(undo_r.max.x + 2.0, cy - 14.0), vec2(28.0, 28.0));
-    let redo_label = crate::i18n::command("edit.redo", "Redo");
-    let redo_tip = match crate::shortcuts::shortcut("edit.redo") {
-        Some(k) => format!("{redo_label}  {}", pretty_shortcut(k)),
-        None => redo_label.to_string(),
-    };
-    let rresp = ui.interact(redo_r, ui.scope_id().with("hud_redo"), Sense::click()).tip(redo_tip);
-    if can_redo && rresp.hovered() {
-        ui.painter().rect_filled(redo_r, CornerRadius::same(10), t.hover);
-    }
-    icons::paint(
-        ui.painter(),
-        Rect::from_center_size(redo_r.center(), vec2(15.0, 15.0)),
-        Icon::Redo,
-        if can_redo { t.icon } else { t.text_tertiary },
-    );
-    if can_redo && rresp.clicked() {
-        app.run("edit.redo", json!({}));
-    }
-
-    let div_x = redo_r.max.x + 4.0;
-    ui.painter().line_segment([pos2(div_x, cy - 9.0), pos2(div_x, cy + 9.0)], Stroke::new(1.0, t.border));
-
-    let zr = Rect::from_min_max(pos2(div_x + 4.0, cy - 14.0), pos2(hud.max.x - 6.0, cy + 14.0));
-    let zresp = ui.interact(zr, ui.scope_id().with("hud_zoom"), Sense::click()).tip(tr("Zoom"));
-    if zresp.hovered() {
-        ui.painter().rect_filled(zr, CornerRadius::same(10), t.hover);
-    }
-    ui.painter().text(pos2(zr.min.x + 8.0, cy), Align2::LEFT_CENTER, zoom_str, crate::theme::semibold(11.0), t.text);
-    icons::paint(ui.painter(), Rect::from_center_size(pos2(zr.max.x - 10.0, cy), vec2(10.0, 10.0)), Icon::Chevron, t.icon_secondary);
-    crate::right::show_zoom_menu(app, &zresp);
 }
 
 /// A square tool button: accent when active, tinted on hover; `tip` is its tooltip and name.
@@ -852,7 +716,7 @@ mod tests {
             }
             x += TOOL_CELL + GAP; // Actions
             x += DIVIDER + GAP; // the divider
-            let end = if board { 2.0 * TOOL_CELL + GAP } else { 4.0 * TOOL_CELL };
+            let end = if board { 2.0 * TOOL_CELL + GAP } else { HUD_W };
             assert!((x + end - (pill.max.x - PAD)).abs() < 0.01, "board {board}: {} vs {}", x + end, pill.max.x - PAD);
         }
     }

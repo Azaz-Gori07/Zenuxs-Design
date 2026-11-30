@@ -87,7 +87,7 @@ fn a_deeply_nested_name_gets_its_indent_too() {
     let mut u = Ui::new(s);
     let (elided, p, size) = painted(&mut u, "Component set original");
     assert!(!elided, "the nested name reads in full");
-    assert!(p.x + size.x > 320.0, "it runs past the panel: {} + {}", p.x, size.x);
+    assert!(p.x + size.x > 264.0, "it runs past the panel: {} + {}", p.x, size.x);
 }
 
 #[test]

@@ -74,8 +74,8 @@ fn the_sidebar_has_recents_online_and_templates_and_no_placeholders() {
     let tab = |label: &str| nodes.iter().find(|n| n.role() == Role::Tab && n.label() == Some(label)).unwrap_or_else(|| panic!("no tab {label}"));
     assert_eq!((tab("Recents").is_selected(), tab("Online").is_selected(), tab("Templates").is_selected()), (Some(true), Some(false), Some(false)));
     // In reading order: Recents, Online, Templates.
-    let top = |label: &str| tab(label).bounds().unwrap().y0;
-    assert!(top("Recents") < top("Online") && top("Online") < top("Templates"));
+    let left = |label: &str| tab(label).bounds().unwrap().x0;
+    assert!(left("Recents") < left("Online") && left("Online") < left("Templates"));
     // Each is clicked into, and `ui.inspect` and `ui.set {homeSection}` name them the same way.
     for (label, section) in [("Online", Section::Online), ("Templates", Section::Templates), ("Recents", Section::Recents)] {
         let s = shapes(&mut u);

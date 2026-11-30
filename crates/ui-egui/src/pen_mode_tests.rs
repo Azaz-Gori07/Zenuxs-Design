@@ -35,7 +35,7 @@ fn mode_button(u: &mut Ui, label: &str) -> Pos2 {
     u.frame(vec![]);
     let out = u.frame_output(vec![]);
     let nodes = out.platform_output.accesskit_update.expect("an AccessKit update").nodes;
-    let n = nodes.iter().map(|(_, n)| n).find(|n| n.role() == Role::Button && n.label() == Some(label)).expect(label);
+    let n = nodes.iter().map(|(_, n)| n).find(|n| matches!(n.role(), Role::Button | Role::Tab) && n.label() == Some(label)).expect(label);
     let b = n.bounds().expect("bounds");
     pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32)
 }
@@ -80,7 +80,7 @@ fn the_mode_switcher_ends_the_pen_path_too() {
         press(&mut esc, Key::Escape, Modifiers::NONE);
         layers(&esc)
     };
-    for (label, tab) in [("Prototype", RightTab::Prototype), ("Inspect", RightTab::Inspect)] {
+    for (label, tab) in [("Prototype", RightTab::Prototype), ("Dev Mode", RightTab::Inspect)] {
         let mut u = drawing();
         let at = mode_button(&mut u, label);
         click(&mut u, at);

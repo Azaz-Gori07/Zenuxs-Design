@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use egui::{Align2, Color32, CornerRadius, Id, Rect, Sense, Stroke, Ui, Vec2, pos2, vec2};
+use egui::{Align2, Color32, CornerRadius, Id, Rect, Sense, Stroke, Ui, pos2, vec2};
 use figcraft_doc::{Document, NodeId, NodeKind};
 use serde_json::json;
 
@@ -14,11 +14,8 @@ use crate::theme::{ACCENT, Tokens, regular, semibold};
 use crate::{FigApp, LeftTab};
 
 pub const ROW: f32 = 32.0;
-/// Width of the icon rail left of the side panel; the Home tab above it is as wide.
+/// Width of the collapsed rail strip (kept for layout metrics compatibility).
 pub const RAIL_WIDTH: f32 = 56.0;
-/// Size of the rail's tab icons: 20 pt, which `icons::paint` draws at 20 pt at 100 % and 200 %
-/// display scale.
-const RAIL_ICON: f32 = 20.0;
 
 /// A boolean operation's icon.
 pub fn op_icon(op: figcraft_doc::BoolOp) -> Icon {
@@ -79,74 +76,8 @@ pub fn node_icon(doc: &Document, id: NodeId) -> Icon {
     }
 }
 
-/// The slim icon rail at the far left: main menu, File, Assets, Variables.
-pub fn rail(app: &mut FigApp, ui: &mut Ui) {
-    let t = Tokens::get(ui.ctx());
-    let r = ui.max_rect();
-    let mut y = r.min.y + 8.0;
-    // Main menu (logo).
-    let lr = Rect::from_center_size(pos2(r.center().x, y + 16.0), vec2(36.0, 32.0));
-    let lresp = ui.interact(lr, ui.scope_id().with("rail_menu"), Sense::click()).tip(tr("Main menu"));
-    if lresp.hovered() || app.ui.main_menu {
-        ui.painter().rect_filled(lr, CornerRadius::same(6), t.hover);
-    }
-    crate::theme::paint_app_icon(ui, Rect::from_center_size(lr.center(), vec2(20.0, 20.0)));
-    if lresp.clicked() {
-        app.ui.main_menu = !app.ui.main_menu;
-    }
-    if app.ui.main_menu {
-        a11y::popup(&mut app.ui.nav, lresp.id, crate::menus::main_menu_id());
-    }
-    y += 44.0;
-    ui.painter().line_segment([pos2(r.min.x + 18.0, y), pos2(r.max.x - 18.0, y)], Stroke::new(1.0, t.border));
-    y += 12.0;
-    let items = [
-        (Icon::Page, tr("File"), Some(LeftTab::File)),
-        (Icon::Assets, tr("Assets"), Some(LeftTab::Assets)),
-        (Icon::Styles, tr("Variables"), None),
-        (Icon::Shapes, "Icons", Some(LeftTab::Icons)),
-        (Icon::Panels, "Market", Some(LeftTab::Market)),
-    ];
-    for (icon, label, tab) in items {
-        let ir = Rect::from_center_size(pos2(r.center().x, y + 18.0), vec2(40.0, 36.0));
-        let hit = Rect::from_min_max(pos2(r.min.x, y), pos2(r.max.x, y + 56.0));
-        let resp = ui.interact(hit, ui.scope_id().with(("rail", label)), Sense::click()).tip(label);
-        let active = tab.is_some_and(|tb| tb == app.ui.left_tab && !app.ui.left_collapsed && !app.ui.versions.open);
-        if tab.is_some() {
-            a11y::tab(&resp, label, active);
-        }
-        if active {
-            ui.painter().rect_filled(ir, CornerRadius::same(8), t.selected_row);
-            ui.painter().rect_stroke(ir, CornerRadius::same(8), Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
-        } else if resp.hovered() {
-            ui.painter().rect_filled(ir, CornerRadius::same(8), t.hover);
-        }
-        icons::paint(ui.painter(), Rect::from_center_size(ir.center(), Vec2::splat(RAIL_ICON)), icon, if active { t.accent_text } else { t.icon });
-        let shown = crate::widgets::elide_font(ui, label, (r.width() - 6.0).max(0.0), regular(10.0));
-        ui.painter().text(pos2(r.center().x, y + 46.0), Align2::CENTER_CENTER, shown, regular(10.0), t.text);
-        if resp.clicked() {
-            match tab {
-                Some(tb) => {
-                    // Leaving the version history shows the tab rather than collapsing it.
-                    if active {
-                        app.ui.close_left_panel();
-                    } else {
-                        app.ui.left_tab = tb;
-                        app.ui.open_left_panel();
-                    }
-                    app.ui.versions = Default::default();
-                }
-                None => {
-                    app.ui.variables.get_or_insert_with(Default::default);
-                }
-            }
-        }
-        y += 68.0;
-    }
-}
-
-/// Draw the left panel: versions when open, otherwise the file/Assets header with in-place
-/// file rename and collapse control, followed by Pages and Layers or the Assets panel.
+/// Draw the floating Left Card: unified `Layers | Assets | Icons | Market` pill header,
+/// file name & actions, followed by Pages/Layers, Assets, Icons or Marketplace.
 pub fn left_panel(app: &mut FigApp, ui: &mut Ui) {
     if app.ui.versions.open {
         crate::versions::panel(app, ui);
@@ -154,33 +85,81 @@ pub fn left_panel(app: &mut FigApp, ui: &mut Ui) {
     }
     let t = Tokens::get(ui.ctx());
     let full = ui.max_rect();
-    // Header: file name (or "Assets") + drafts + collapse.
-    let (head, _) = ui.allocate_exact_size(vec2(full.width(), 64.0), Sense::hover());
+    let card = full.shrink2(vec2(4.0, 4.0));
+    if card.width() >= 40.0 && card.height() >= 40.0 {
+        crate::theme::paint_liquid_glass(ui.painter(), card, 14, &t, app.reduce_motion(), false);
+    }
+
+    let prev_spacing_y = ui.spacing().item_spacing.y;
+    ui.spacing_mut().item_spacing.y = 0.0;
+
+    // Unified top pill tab strip inside Left Card: Layers | Assets | Icons | Market.
+    let (tab_bar_r, _) = ui.allocate_exact_size(vec2(full.width(), 38.0), Sense::hover());
+    let tabs = [(LeftTab::File, tr("Layers")), (LeftTab::Assets, tr("Assets")), (LeftTab::Icons, "Icons"), (LeftTab::Market, "Market")];
+    let pad = 8.0;
+    let gap = 2.0;
+    let cell_w = ((tab_bar_r.width() - pad * 2.0 - gap * 3.0) / 4.0).max(20.0);
+    for (idx, (tab, label)) in tabs.iter().enumerate() {
+        let r = Rect::from_min_size(pos2(tab_bar_r.min.x + pad + idx as f32 * (cell_w + gap), tab_bar_r.center().y - 10.0), vec2(cell_w, 24.0));
+        let active = app.ui.left_tab == *tab;
+        let resp = ui.interact(r, ui.scope_id().with(("ltab", idx)), Sense::click()).tip(*label);
+        a11y::tab(&resp, label, active);
+        if active {
+            ui.painter().rect_filled(r, CornerRadius::same(12), t.accent);
+        } else if resp.hovered() {
+            ui.painter().rect_filled(r, CornerRadius::same(12), t.hover);
+        }
+        let col = if active {
+            t.accent_on
+        } else if resp.hovered() {
+            t.text
+        } else {
+            t.text_secondary
+        };
+        let shown = crate::widgets::elide_font(ui, label, cell_w - 6.0, semibold(11.0));
+        ui.painter().text(r.center(), Align2::CENTER_CENTER, shown, semibold(11.0), col);
+        if resp.clicked() {
+            app.ui.left_tab = *tab;
+        }
+    }
+    ui.painter().line_segment([pos2(card.min.x + 8.0, tab_bar_r.max.y), pos2(card.max.x - 8.0, tab_bar_r.max.y)], Stroke::new(1.0, t.border));
+
+    // Header row: file name / section + Variables + Minimize controls (64px total header height).
+    let (head, _) = ui.allocate_exact_size(vec2(full.width(), 26.0), Sense::hover());
     if app.ui.left_tab == LeftTab::Assets {
-        ui.painter().text(pos2(head.min.x + 16.0, head.min.y + 24.0), Align2::LEFT_CENTER, tr("Assets"), semibold(13.0), t.text);
+        ui.painter().text(pos2(head.min.x + 14.0, head.center().y), Align2::LEFT_CENTER, tr("Assets"), semibold(12.5), t.text);
+    } else if app.ui.left_tab == LeftTab::Icons {
+        ui.painter().text(pos2(head.min.x + 14.0, head.center().y), Align2::LEFT_CENTER, "Icons", semibold(12.5), t.text);
     } else if app.ui.left_tab == LeftTab::Market {
-        ui.painter().text(pos2(head.min.x + 16.0, head.min.y + 24.0), Align2::LEFT_CENTER, "Marketplace", semibold(13.0), t.text);
+        ui.painter().text(pos2(head.min.x + 14.0, head.center().y), Align2::LEFT_CENTER, "Marketplace", semibold(12.5), t.text);
     } else {
         let name = app.session.doc().map(|d| d.name.clone()).unwrap_or_default();
-        let nr = Rect::from_min_max(pos2(head.min.x + 14.0, head.min.y + 14.0), pos2(head.max.x - 48.0, head.min.y + 34.0));
+        let nr = Rect::from_min_max(pos2(head.min.x + 12.0, head.center().y - 10.0), pos2(head.max.x - 58.0, head.center().y + 10.0));
         let start = std::mem::take(&mut app.ui.rename_file);
-        if let (Some(new), _) = crate::widgets::rename_field(ui, Id::unique("filename"), &name, nr, semibold(13.0), start) {
+        if let (Some(new), _) = crate::widgets::rename_field(ui, Id::unique("filename"), &name, nr, semibold(12.5), start) {
             app.run("file.rename", json!({"name": new}));
         }
-        ui.painter().text(pos2(head.min.x + 16.0, head.min.y + 46.0), Align2::LEFT_CENTER, tr("Drafts"), regular(11.0), t.text_secondary);
     }
-    let hr = Rect::from_center_size(pos2(head.max.x - 24.0, head.min.y + 24.0), vec2(24.0, 24.0));
-    // Minimize, by the file name: "click Minimize next to the file name to collapse the
-    // navigation bar, left sidebar, and right sidebar" (Explore the navigation bar and left sidebar).
+    let vr = Rect::from_center_size(pos2(head.max.x - 46.0, head.center().y), vec2(24.0, 24.0));
+    let vresp = ui.interact(vr, ui.scope_id().with("left_vars"), Sense::click()).tip(tr("Variables"));
+    if vresp.hovered() || app.ui.variables.is_some() {
+        ui.painter().rect_filled(vr, CornerRadius::same(6), t.hover);
+    }
+    icons::paint(ui.painter(), crate::widgets::icon_glyph_rect(vr), Icon::Styles, t.icon_secondary);
+    if vresp.clicked() {
+        app.ui.variables.get_or_insert_with(Default::default);
+    }
+    let hr = Rect::from_center_size(pos2(head.max.x - 18.0, head.center().y), vec2(24.0, 24.0));
     let hresp = ui.interact(hr, ui.scope_id().with("hideui"), Sense::click()).tip(tr("Minimize"));
     if hresp.hovered() {
-        ui.painter().rect_filled(hr, CornerRadius::same(5), t.hover);
+        ui.painter().rect_filled(hr, CornerRadius::same(6), t.hover);
     }
     icons::paint(ui.painter(), crate::widgets::icon_glyph_rect(hr), Icon::Panels, t.icon);
     if hresp.clicked() {
         app.run("view.minimize", json!({}));
     }
-    ui.painter().line_segment([head.left_bottom(), head.right_bottom()], Stroke::new(1.0, t.border));
+    ui.painter().line_segment([pos2(card.min.x + 8.0, head.max.y), pos2(card.max.x - 8.0, head.max.y)], Stroke::new(1.0, t.border));
+    ui.spacing_mut().item_spacing.y = prev_spacing_y;
     match app.ui.left_tab {
         LeftTab::File => {
             pages(app, ui);

@@ -66,7 +66,6 @@ pub struct Home {
     pub recents: crate::home_recents::Recents,
 }
 
-const SIDEBAR: f32 = 240.0;
 const CARD_W: f32 = 248.0;
 const THUMB_H: f32 = 148.0;
 const CARD_H: f32 = THUMB_H + 86.0;
@@ -148,31 +147,42 @@ pub fn show(app: &mut FigApp, ui: &mut Ui) {
     dropped(app, ui.ctx());
     egui::CentralPanel::default().frame(egui::Frame::NONE.fill(t.canvas)).show(ui, |ui| {
         let rect = ui.max_rect();
-        let left = Rect::from_min_size(rect.min, vec2(SIDEBAR, rect.height()));
-        ui.painter().rect_filled(left, CornerRadius::ZERO, t.panel);
-        ui.painter().line_segment([left.right_top(), left.right_bottom()], Stroke::new(1.0, t.border));
-        sidebar(app, ui, &t, left);
+        let top_h = 54.0;
+        let top_bar = Rect::from_min_size(rect.min, vec2(rect.width(), top_h));
+        ui.painter().rect_filled(top_bar, CornerRadius::ZERO, t.canvas);
+        ui.painter().line_segment([top_bar.left_bottom(), top_bar.right_bottom()], Stroke::new(1.0, t.border));
+        top_nav(app, ui, &t, top_bar);
+
         if app.ui.home_view.file_query.trim().is_empty() && app.ui.home_view.section == Section::Online {
-            // Your online files lay themselves out in the area (and scroll their own list).
-            let area = Rect::from_min_max(pos2(left.max.x + 40.0, rect.min.y + 24.0), rect.max - vec2(40.0, 24.0));
+            let margin_x = if rect.width() >= 1000.0 { 280.0 } else { 40.0 };
+            let area = Rect::from_min_max(pos2(rect.min.x + margin_x, top_bar.max.y + 24.0), rect.max - vec2(40.0, 24.0));
             crate::online::section(app, ui, area, &t);
             opened_join(app);
             return;
         }
-        let main = Rect::from_min_max(pos2(left.max.x, rect.min.y), rect.max);
+        let main = Rect::from_min_max(pos2(rect.min.x, top_bar.max.y), rect.max);
         ui.scope_builder(egui::UiBuilder::new().max_rect(main), |ui| {
             egui::ScrollArea::vertical().id_salt("home").auto_shrink([false, false]).show(ui, |ui| {
-                egui::Frame::NONE.inner_margin(egui::Margin::symmetric(40, 24)).show(ui, |ui| {
-                    ui.spacing_mut().item_spacing = vec2(GAP, 0.0);
-                    if app.ui.home_view.file_query.trim().is_empty() {
-                        match app.ui.home_view.section {
-                            Section::Templates => templates(app, ui, &t),
-                            _ => recents(app, ui, &t),
-                        }
-                    } else {
-                        search_results(app, ui, &t);
-                        opened_join(app);
-                    }
+                let avail_w = ui.available_width();
+                let content_w = (avail_w - 80.0).clamp(200.0, 1120.0);
+                let side_pad = ((avail_w - content_w) * 0.5).max(0.0);
+                egui::Frame::NONE.inner_margin(egui::Margin::symmetric(0, 20)).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.add_space(side_pad);
+                        ui.vertical(|ui| {
+                            ui.set_width(content_w);
+                            ui.spacing_mut().item_spacing = vec2(GAP, 0.0);
+                            if app.ui.home_view.file_query.trim().is_empty() {
+                                match app.ui.home_view.section {
+                                    Section::Templates => templates(app, ui, &t),
+                                    _ => recents(app, ui, &t),
+                                }
+                            } else {
+                                search_results(app, ui, &t);
+                                opened_join(app);
+                            }
+                        });
+                    });
                 });
             });
         });
@@ -195,20 +205,93 @@ fn dropped(app: &mut FigApp, ctx: &egui::Context) {
     }
 }
 
-/// Draw the Home sidebar: app icon and wordmark, file/template search (Escape clears it), section
-/// tabs (choosing one clears the file query) and Preferences at the bottom.
-fn sidebar(app: &mut FigApp, ui: &mut Ui, t: &Tokens, left: Rect) {
-    let mut y = left.min.y + 20.0;
-    crate::theme::paint_app_icon(ui, Rect::from_min_size(pos2(left.min.x + 12.0, y - 4.0), vec2(32.0, 32.0)));
-    crate::theme::paint_wordmark(ui.painter(), pos2(left.min.x + 52.0, y + 12.0), 16.0, t);
-    y += 52.0;
-    let search = Rect::from_min_size(pos2(left.min.x + 8.0, y), vec2(SIDEBAR - 16.0, widgets::FIELD_H));
-    ui.scope_builder(egui::UiBuilder::new().max_rect(search), |ui| {
+/// Draw the centered top Home navigation bar (Desktop & Browser): brand, horizontal section tabs,
+/// inline search, Preferences gear and Plugins & MCP access.
+fn top_nav(app: &mut FigApp, ui: &mut Ui, t: &Tokens, bar: Rect) {
+    let cy = bar.center().y;
+    crate::theme::paint_app_icon(ui, Rect::from_center_size(pos2(bar.min.x + 28.0, cy), vec2(22.0, 22.0)));
+    crate::theme::paint_wordmark(ui.painter(), pos2(bar.min.x + 48.0, cy), 14.5, t);
+
+    // Centered horizontal navigation tabs (Recents, Online, Templates) + Plugins & MCP trigger.
+    let mut tab_widths = [0.0f32; 3];
+    for (idx, (_, _, label)) in Section::ALL.iter().enumerate() {
+        let g = ui.painter().layout_no_wrap(tr(label).to_owned(), semibold(12.5), t.text);
+        tab_widths[idx] = g.size().x + 24.0;
+    }
+    let mcp_g = ui.painter().layout_no_wrap("Plugins & MCP".to_owned(), semibold(12.5), t.text);
+    let mcp_w = mcp_g.size().x + 24.0;
+    let total_tabs_w: f32 = tab_widths.iter().sum::<f32>() + mcp_w;
+
+    // Right controls: search input + ⌘K palette button + Preferences pill.
+    let pref_g = ui.painter().layout_no_wrap(tr("Preferences").to_owned(), regular(11.5), t.text);
+    let pref_w = (26.0 + pref_g.size().x + 12.0).max(96.0);
+    let pref_r = Rect::from_center_size(pos2(bar.max.x - 16.0 - pref_w / 2.0, cy), vec2(pref_w, 28.0));
+    let key_label = figcraft_engine::keymap::display("Cmd+,", crate::shortcuts::platform());
+    let pref_resp = ui.interact(pref_r, ui.scope_id().with("home_preferences"), Sense::click()).tip(format!("{} ({})", tr("Preferences"), key_label));
+    a11y::button(&pref_resp, tr("Preferences"));
+    if app.ui.preferences || pref_resp.hovered() {
+        ui.painter().rect_filled(pref_r, CornerRadius::same(8), if app.ui.preferences { t.selected_row } else { t.hover });
+    }
+    icons::paint(ui.painter(), Rect::from_center_size(pos2(pref_r.min.x + 15.0, cy), vec2(14.0, 14.0)), Icon::Adjust, t.icon);
+    ui.painter().galley(pos2(pref_r.min.x + 26.0, cy - pref_g.size().y / 2.0), pref_g, t.text);
+    if pref_resp.clicked() {
+        app.ui.preferences = !app.ui.preferences;
+    }
+
+    let k_r = Rect::from_center_size(pos2(pref_r.min.x - 24.0, cy), vec2(32.0, 26.0));
+    let kresp = ui.interact(k_r, ui.scope_id().with("home_palette"), Sense::click()).tip(tr("Actions"));
+    if kresp.hovered() {
+        ui.painter().rect_filled(k_r, CornerRadius::same(7), t.hover);
+    }
+    ui.painter().rect_stroke(k_r, CornerRadius::same(7), Stroke::new(1.0, t.border), StrokeKind::Inside);
+    ui.painter().text(k_r.center(), Align2::CENTER_CENTER, crate::toolbar::pretty_shortcut("Cmd+K"), semibold(10.5), t.text_secondary);
+    if kresp.clicked() {
+        crate::menus::toggle_palette(&mut app.ui);
+    }
+
+    let search_w = if bar.width() >= 980.0 { 190.0 } else { 130.0 };
+    let search_r = Rect::from_min_size(pos2(k_r.min.x - 10.0 - search_w, cy - widgets::FIELD_H / 2.0), vec2(search_w, widgets::FIELD_H));
+
+    let tabs_start = (bar.center().x - total_tabs_w / 2.0).max(bar.min.x + 124.0).min((search_r.min.x - 12.0 - total_tabs_w).max(bar.min.x + 124.0));
+    let mut tx = tabs_start;
+    for (idx, (section, _, label)) in Section::ALL.into_iter().enumerate() {
+        let w = tab_widths[idx];
+        let r = Rect::from_min_size(pos2(tx, bar.min.y), vec2(w, bar.height()));
+        let resp = ui.interact(r, ui.scope_id().with(("home_section", label)), Sense::click());
+        let current = app.ui.home_view.file_query.trim().is_empty() && app.ui.home_view.section == section;
+        a11y::tab(&resp, tr(label), current);
+        if resp.hovered() && !current {
+            ui.painter().rect_filled(r.shrink2(vec2(4.0, 10.0)), CornerRadius::same(8), t.hover);
+        }
+        ui.painter().text(r.center(), Align2::CENTER_CENTER, tr(label), semibold(12.5), if current { t.text } else { t.text_secondary });
+        if current {
+            ui.painter().line_segment([pos2(r.min.x + 10.0, bar.max.y - 1.5), pos2(r.max.x - 10.0, bar.max.y - 1.5)], Stroke::new(2.0, t.accent));
+        }
+        if resp.clicked() {
+            app.ui.home_view.section = section;
+            app.ui.home_view.file_query.clear();
+        }
+        tx += w;
+    }
+
+    if tx + mcp_w + 8.0 <= search_r.min.x {
+        let mr = Rect::from_min_size(pos2(tx, bar.min.y), vec2(mcp_w, bar.height()));
+        let mresp = ui.interact(mr, ui.scope_id().with("home_mcp"), Sense::click()).tip("Configure plugins & MCP servers");
+        if mresp.hovered() {
+            ui.painter().rect_filled(mr.shrink2(vec2(4.0, 10.0)), CornerRadius::same(8), t.hover);
+        }
+        ui.painter().galley(mr.center() - mcp_g.size() / 2.0, mcp_g, if mresp.hovered() { t.text } else { t.text_secondary });
+        if mresp.clicked() {
+            app.run("ai.settings", json!({}));
+        }
+    }
+
+    ui.scope_builder(egui::UiBuilder::new().max_rect(search_r), |ui| {
         let response = widgets::text_input(
             ui,
             Id::unique("home_file_search"),
             &mut app.ui.home_view.file_query,
-            search.width(),
+            search_r.width(),
             tr("Search files and templates"),
         );
         a11y::text(&response, tr("Search files and templates"), &app.ui.home_view.file_query);
@@ -216,44 +299,6 @@ fn sidebar(app: &mut FigApp, ui: &mut Ui, t: &Tokens, left: Rect) {
             app.ui.home_view.file_query.clear();
         }
     });
-    y += widgets::FIELD_H + 12.0;
-    for (section, icon, label) in Section::ALL {
-        let r = Rect::from_min_size(pos2(left.min.x + 8.0, y), vec2(SIDEBAR - 16.0, 32.0));
-        let resp = ui.interact(r, ui.scope_id().with(("home_section", label)), Sense::click());
-        let current = app.ui.home_view.file_query.trim().is_empty() && app.ui.home_view.section == section;
-        a11y::tab(&resp, tr(label), current);
-        if current || resp.hovered() {
-            ui.painter().rect_filled(r, CornerRadius::same(5), if current { t.selected_row } else { t.hover });
-        }
-        focus_ring(ui, t, r, &resp, 5);
-        icons::paint(ui.painter(), Rect::from_min_size(pos2(r.min.x + 10.0, r.center().y - 8.0), vec2(16.0, 16.0)), icon, t.icon);
-        ui.painter().text(pos2(r.min.x + 36.0, r.center().y), Align2::LEFT_CENTER, tr(label), regular(12.0), t.text);
-        if resp.clicked() {
-            app.ui.home_view.section = section;
-            app.ui.home_view.file_query.clear();
-        }
-        y += 34.0;
-    }
-    let pref_y = (left.max.y - 44.0).max(y + 12.0);
-    if pref_y > y + 12.0 {
-        ui.painter().line_segment([pos2(left.min.x + 12.0, pref_y - 6.0), pos2(left.max.x - 12.0, pref_y - 6.0)], Stroke::new(1.0, t.border));
-    }
-    let r = Rect::from_min_size(pos2(left.min.x + 8.0, pref_y), vec2(SIDEBAR - 16.0, 32.0));
-    let mut resp = ui.interact(r, ui.scope_id().with("home_preferences"), Sense::click());
-    let current = app.ui.preferences;
-    a11y::button(&resp, tr("Preferences"));
-    if current || resp.hovered() {
-        ui.painter().rect_filled(r, CornerRadius::same(5), if current { t.selected_row } else { t.hover });
-    }
-    focus_ring(ui, t, r, &resp, 5);
-    icons::paint(ui.painter(), Rect::from_min_size(pos2(r.min.x + 10.0, r.center().y - 8.0), vec2(16.0, 16.0)), Icon::Adjust, t.icon);
-    ui.painter().text(pos2(r.min.x + 36.0, r.center().y), Align2::LEFT_CENTER, tr("Preferences"), regular(12.0), t.text);
-    let key_label = figcraft_engine::keymap::display("Cmd+,", crate::shortcuts::platform());
-    ui.painter().text(pos2(r.max.x - 8.0, r.center().y), Align2::RIGHT_CENTER, &key_label, regular(11.0), t.text_secondary);
-    resp = resp.on_hover_text(format!("{} ({})", tr("Preferences"), key_label));
-    if resp.clicked() {
-        app.ui.preferences = !app.ui.preferences;
-    }
 }
 
 fn file_matches(name: &str, location: &str, query: &str) -> bool {
@@ -339,34 +384,30 @@ fn subheading(ui: &mut Ui, t: &Tokens, text: &str) {
     ui.add_space(8.0);
 }
 
-/// A card with an icon tile, a title and a line under it; true when chosen.
-fn action_card(ui: &mut Ui, t: &Tokens, icon: Icon, title: &str, sub: &str) -> bool {
-    let (r, mut resp) = ui.allocate_exact_size(vec2(252.0, 58.0), Sense::click());
-    a11y::button(&resp, title);
-    // One line each inside the card; a long translation ends with an ellipsis, in full on hover.
-    let text_w = r.width() - 72.0;
-    let (title_shown, sub_shown) = (widgets::elide_font(ui, title, text_w, semibold(12.0)), widgets::elide(ui, sub, text_w));
-    if title_shown != title || sub_shown != sub {
-        resp = resp.on_hover_text(format!("{title}\n{sub}"));
-    }
-    card_frame(ui, t, r, &resp);
-    let ir = Rect::from_min_size(pos2(r.min.x + 14.0, r.center().y - 15.0), vec2(30.0, 30.0));
-    ui.painter().rect_filled(ir, CornerRadius::same(8), t.selected_row);
-    ui.painter().rect_stroke(ir, CornerRadius::same(8), Stroke::new(1.0, t.border), StrokeKind::Inside);
-    icons::paint(ui.painter(), ir.shrink(7.0), icon, t.text);
-    ui.painter().text(pos2(r.min.x + 56.0, r.center().y - 8.0), Align2::LEFT_CENTER, title_shown, semibold(12.0), t.text);
-    ui.painter().text(pos2(r.min.x + 56.0, r.center().y + 8.0), Align2::LEFT_CENTER, sub_shown, regular(11.0), t.text_secondary);
-    resp.clicked()
-}
-
-/// Centered Raycast-style AI studio omnibar on the Home stage.
+/// Centered Raycast-style AI studio omnibar + hero header on the Home stage (Image 2).
 fn ai_omnibar(app: &mut FigApp, ui: &mut Ui, t: &Tokens) {
-    let width = ui.available_width().min(796.0);
-    let box_h = 78.0;
-    let (rect, _) = ui.allocate_exact_size(vec2(width, box_h), Sense::hover());
+    let avail = ui.available_width();
+    let hero_w = avail.min(680.0);
+    let hero_pad = ((avail - hero_w) / 2.0).max(0.0);
+
+    ui.add_space(6.0);
+    let (title_r, _) = ui.allocate_exact_size(vec2(avail, 48.0), Sense::hover());
+    ui.painter().text(pos2(title_r.center().x, title_r.min.y + 16.0), Align2::CENTER_CENTER, "sycnUI", semibold(30.0), t.text);
+    ui.painter().text(
+        pos2(title_r.center().x, title_r.min.y + 40.0),
+        Align2::CENTER_CENTER,
+        "Prompt to editable system & canvas",
+        regular(13.0),
+        t.text_secondary,
+    );
+    ui.add_space(12.0);
+
+    let box_h = 84.0;
+    let (row_r, _) = ui.allocate_exact_size(vec2(avail, box_h), Sense::hover());
+    let rect = Rect::from_min_size(pos2(row_r.min.x + hero_pad, row_r.min.y), vec2(hero_w, box_h));
     crate::theme::paint_liquid_glass(ui.painter(), rect, 16, t, app.reduce_motion(), false);
 
-    let field_r = Rect::from_min_max(pos2(rect.min.x + 14.0, rect.min.y + 9.0), pos2(rect.max.x - 14.0, rect.max.y - 38.0));
+    let field_r = Rect::from_min_max(pos2(rect.min.x + 14.0, rect.min.y + 10.0), pos2(rect.max.x - 14.0, rect.max.y - 38.0));
     let id = Id::unique("home_ai_omnibar");
     let focused = ui.memory(|m| m.has_focus(id));
     if focused {
@@ -379,34 +420,43 @@ fn ai_omnibar(app: &mut FigApp, ui: &mut Ui, t: &Tokens) {
             .id(id)
             .frame(egui::Frame::NONE)
             .desired_width(field_r.width())
-            .hint_text("Describe a screen, design system, or flow to create with AI…")
+            .hint_text("Describe a screen, type /architect, or drop .figcraft / .svg…")
             .font(regular(13.0))
             .text_color(t.text),
     );
     let _ = &resp;
 
-    // Bottom omnibar action bar: /architect chip, Mobile/Web/Tokens selector, Generate CTA
-    let bar_y = rect.max.y - 19.0;
-    let mut x = rect.min.x + 14.0;
-    for (chip_idx, (label, insert)) in [("/architect", "/architect "), ("/polish", "/polish ")].into_iter().enumerate() {
-        let g = ui.painter().layout_no_wrap(label.into(), semibold(11.0), t.text_secondary);
-        let cr = Rect::from_min_size(pos2(x, bar_y - 12.0), vec2(g.size().x + 16.0, 24.0));
-        let cresp = ui.interact(cr, ui.scope_id().with(("home_skill_chip", chip_idx)), Sense::click()).tip("Insert AI skill command");
-        ui.painter().rect_filled(cr, CornerRadius::same(12), if cresp.hovered() { t.hover } else { t.field });
-        ui.painter().rect_stroke(cr, CornerRadius::same(12), Stroke::new(1.0, t.border), StrokeKind::Inside);
-        ui.painter().galley(cr.center() - g.size() / 2.0, g, if cresp.hovered() { t.text } else { t.text_secondary });
-        if cresp.clicked() && !app.ui.home_view.ai_prompt.contains(label) {
-            app.ui.home_view.ai_prompt = format!("{insert}{}", app.ui.home_view.ai_prompt.trim_start());
-            ui.memory_mut(|m| m.request_focus(id));
-        }
-        x = cr.max.x + 6.0;
+    // Bottom omnibar action bar: + Import, / Skill, Mobile/Web/Tokens, active model, Generate ->
+    let bar_y = rect.max.y - 20.0;
+    let mut x = rect.min.x + 12.0;
+    let import_g = ui.painter().layout_no_wrap("+ Import".into(), semibold(11.0), t.text_secondary);
+    let ir = Rect::from_min_size(pos2(x, bar_y - 12.0), vec2(import_g.size().x + 16.0, 24.0));
+    let iresp = ui.interact(ir, ui.scope_id().with("home_omni_import"), Sense::click()).tip("Open .figcraft, .svg or image");
+    ui.painter().rect_filled(ir, CornerRadius::same(12), if iresp.hovered() { t.hover } else { t.field });
+    ui.painter().rect_stroke(ir, CornerRadius::same(12), Stroke::new(1.0, t.border), StrokeKind::Inside);
+    ui.painter().galley(ir.center() - import_g.size() / 2.0, import_g, if iresp.hovered() { t.text } else { t.text_secondary });
+    if iresp.clicked() {
+        app.open_dialog();
     }
+    x = ir.max.x + 6.0;
+
+    let skill_g = ui.painter().layout_no_wrap("/ Skill".into(), semibold(11.0), t.text_secondary);
+    let sr = Rect::from_min_size(pos2(x, bar_y - 12.0), vec2(skill_g.size().x + 16.0, 24.0));
+    let sresp = ui.interact(sr, ui.scope_id().with("home_skill_chip"), Sense::click()).tip("Insert /architect skill prefix");
+    ui.painter().rect_filled(sr, CornerRadius::same(12), if sresp.hovered() { t.hover } else { t.field });
+    ui.painter().rect_stroke(sr, CornerRadius::same(12), Stroke::new(1.0, t.border), StrokeKind::Inside);
+    ui.painter().galley(sr.center() - skill_g.size() / 2.0, skill_g, if sresp.hovered() { t.text } else { t.text_secondary });
+    if sresp.clicked() && !app.ui.home_view.ai_prompt.contains("/architect") {
+        app.ui.home_view.ai_prompt = format!("/architect {}", app.ui.home_view.ai_prompt.trim_start());
+        ui.memory_mut(|m| m.request_focus(id));
+    }
+    x = sr.max.x + 8.0;
 
     for (idx, pname) in [(1u8, "Mobile"), (2u8, "Web"), (3u8, "Tokens")] {
         let on = app.ui.home_view.ai_platform == idx;
         let g = ui.painter().layout_no_wrap(pname.into(), semibold(11.0), t.text);
-        let pr = Rect::from_min_size(pos2(x, bar_y - 12.0), vec2(g.size().x + 16.0, 24.0));
-        if pr.max.x + 150.0 > rect.max.x {
+        let pr = Rect::from_min_size(pos2(x, bar_y - 12.0), vec2(g.size().x + 14.0, 24.0));
+        if pr.max.x + 190.0 > rect.max.x {
             break;
         }
         let presp = ui.interact(pr, ui.scope_id().with(("home_plat", idx)), Sense::click());
@@ -425,7 +475,17 @@ fn ai_omnibar(app: &mut FigApp, ui: &mut Ui, t: &Tokens) {
 
     let can = !app.ui.home_view.ai_prompt.trim().is_empty();
     let gen_w = 96.0;
-    let gen_r = Rect::from_min_size(pos2(rect.max.x - 14.0 - gen_w, bar_y - 14.0), vec2(gen_w, 28.0));
+    let gen_r = Rect::from_min_size(pos2(rect.max.x - 12.0 - gen_w, bar_y - 14.0), vec2(gen_w, 28.0));
+    let model_name = match app.session.chat_model(figcraft_ai::AIModelRole::Design) {
+        Ok((role, _)) => role.profile.name.clone(),
+        Err(_) => "No model".to_owned(),
+    };
+    let max_model_w = (gen_r.min.x - x - 12.0).max(0.0);
+    if max_model_w >= 48.0 {
+        let shown = widgets::elide_font(ui, &model_name, max_model_w, regular(11.0));
+        ui.painter().text(pos2(gen_r.min.x - 10.0, bar_y), Align2::RIGHT_CENTER, shown, regular(11.0), t.text_secondary);
+    }
+
     let gresp = ui.interact(gen_r, ui.scope_id().with("home_ai_generate"), Sense::click()).tip("Create a new design file and start generating");
     let gen_bg = if !can {
         t.hover
@@ -455,18 +515,49 @@ fn ai_omnibar(app: &mut FigApp, ui: &mut Ui, t: &Tokens) {
             app.ui.chat.draft = prompt;
         }
     }
-    ui.add_space(14.0);
+    ui.add_space(12.0);
 }
 
 fn recents(app: &mut FigApp, ui: &mut Ui, t: &Tokens) {
-    heading(ui, t, tr("Recents"));
     ai_omnibar(app, ui, t);
+
+    // Centered quick action pill buttons matching Image 2 (`+ New design file`, `+ New board`, `Open file`).
+    let avail = ui.available_width();
     let (mut new_file, mut new_board, mut open) = (false, false, false);
-    ui.horizontal_wrapped(|ui| {
-        new_file = action_card(ui, t, Icon::PenNib, tr("New design file"), tr("Start from a blank canvas"));
-        new_board = action_card(ui, t, Icon::Board, tr("New board"), tr("Sticky notes, shapes and connectors"));
-        open = action_card(ui, t, Icon::Page, tr("Open file"), tr("Open .figcraft, .svg or images"));
-    });
+    let pills = [(Icon::PenNib, tr("New design file")), (Icon::Board, tr("New board")), (Icon::Page, tr("Open file"))];
+    let mut widths = [0.0f32; 3];
+    for (idx, (_, label)) in pills.iter().enumerate() {
+        let g = ui.painter().layout_no_wrap((*label).to_owned(), semibold(11.5), t.text);
+        widths[idx] = 28.0 + g.size().x + 16.0;
+    }
+    let gap = 10.0;
+    let total_w: f32 = widths.iter().sum::<f32>() + gap * 2.0;
+    let (strip_r, _) = ui.allocate_exact_size(vec2(avail, 32.0), Sense::hover());
+    let mut x = (strip_r.center().x - total_w / 2.0).max(strip_r.min.x);
+    for (idx, (icon, label)) in pills.into_iter().enumerate() {
+        let r = Rect::from_min_size(pos2(x, strip_r.min.y), vec2(widths[idx], 32.0));
+        let resp = ui.interact(r, ui.scope_id().with(("home_pill_action", idx)), Sense::click());
+        a11y::button(&resp, label);
+        ui.painter().rect_filled(r, CornerRadius::same(16), if resp.hovered() { t.hover } else { t.panel });
+        ui.painter().rect_stroke(
+            r,
+            CornerRadius::same(16),
+            Stroke::new(1.0, if resp.hovered() { t.border_strong } else { t.border }),
+            StrokeKind::Inside,
+        );
+        focus_ring(ui, t, r, &resp, 16);
+        icons::paint(ui.painter(), Rect::from_center_size(pos2(r.min.x + 18.0, r.center().y), vec2(13.0, 13.0)), icon, t.icon);
+        ui.painter().text(pos2(r.min.x + 30.0, r.center().y), Align2::LEFT_CENTER, label, semibold(11.5), t.text);
+        if resp.clicked() {
+            match idx {
+                0 => new_file = true,
+                1 => new_board = true,
+                _ => open = true,
+            }
+        }
+        x += widths[idx] + gap;
+    }
+
     if new_file || new_board {
         app.run(if new_board { "file.newBoard" } else { "file.new" }, json!({}));
         app.ui.home = false;
@@ -474,7 +565,7 @@ fn recents(app: &mut FigApp, ui: &mut Ui, t: &Tokens) {
     if open {
         app.open_dialog();
     }
-    // Join a file someone shared (the Join dialog shows what the join is doing).
+    // Join a file someone shared (compact row directly reachable on Home).
     subheading(ui, t, tr("Join with a code"));
     ui.scope(|ui| {
         ui.set_max_width(540.0);
@@ -482,7 +573,7 @@ fn recents(app: &mut FigApp, ui: &mut Ui, t: &Tokens) {
     });
     opened_join(app);
     if !app.session.prefs.getting_started_dismissed {
-        ui.add_space(16.0);
+        ui.add_space(12.0);
         getting_started(app, ui, t);
     }
     open_files(app, ui, t, "");
@@ -491,7 +582,7 @@ fn recents(app: &mut FigApp, ui: &mut Ui, t: &Tokens) {
         subheading(ui, t, tr("Start from a template"));
         let shown: Vec<&Template> = TEMPLATES.iter().take(FIRST_RUN).collect();
         template_grid(app, ui, t, &shown);
-        ui.add_space(12.0);
+        ui.add_space(10.0);
         if widgets::button(ui, tr("See all templates"), false, true).clicked() {
             app.ui.home_view.section = Section::Templates;
         }

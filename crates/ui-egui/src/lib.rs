@@ -447,6 +447,8 @@ pub struct UiState {
     pub right_tab: RightTab,
     /// The tab of the previous frame, to see the right panel change mode.
     pub last_right_tab: RightTab,
+    /// Last non-chat workspace mode (`Design | Prototype | Inspect`) shown when switching to `Properties`.
+    pub property_tab: RightTab,
     pub left_tab: LeftTab,
     pub pages_open: bool,
     /// Pages panel search: open, and the case-insensitive name filter.
@@ -694,6 +696,7 @@ impl Default for UiState {
             right_panel_rect: None,
             right_tab: RightTab::Design,
             last_right_tab: RightTab::Design,
+            property_tab: RightTab::Design,
             left_tab: LeftTab::File,
             pages_open: true,
             page_search: false,

@@ -2505,7 +2505,7 @@ const COMPOSER_BAR_H: f32 = 26.0;
 const COMPOSER_TEXT_PX: f32 = 12.5;
 const COMPOSER_LEADING: f32 = 16.0;
 /// The header's height: the mark, the title and which conversation this is.
-const HEADER_H: f32 = 50.0;
+const HEADER_H: f32 = 30.0;
 
 /// The panel, in the right panel's AI tab: a header, the conversation and the composer.
 ///
@@ -2542,28 +2542,21 @@ pub fn panel(app: &mut FigApp, ui: &mut Ui) {
     });
 }
 
-/// The header: what this is, which conversation it is, and what a conversation needs (a new one,
-/// the ones saved, and the AI settings behind them).
+/// Compact single-line utility bar: conversation title + switcher, New chat, Options.
 fn header(app: &mut FigApp, ui: &mut Ui, t: &Tokens, width: f32) {
     let full = ui.available_rect_before_wrap();
-    let row_h = 34.0;
-    let row = Rect::from_min_size(pos2(full.min.x + 10.0, full.center().y - row_h / 2.0), vec2((width - 20.0).max(24.0), row_h));
-    // The assistant's mark, on the green the agent work is marked with.
-    let mark = Rect::from_min_size(row.min, Vec2::splat(26.0));
-    ui.painter().rect_filled(mark, CornerRadius::same(7), t.selected_row);
-    icons::paint(ui.painter(), Rect::from_center_size(mark.center(), Vec2::splat(16.0)), Icon::Sparkle, t.accent_text);
-    // New chat and the chat's options, hard against the right edge.
+    let row = Rect::from_min_size(pos2(full.min.x + 10.0, full.center().y - 11.0), vec2((width - 20.0).max(24.0), 22.0));
     let mut right = row.max.x;
-    let new_chat = Rect::from_min_size(pos2(right - 22.0, row.center().y - 11.0), Vec2::splat(22.0));
+    let new_chat = Rect::from_min_size(pos2(right - 22.0, row.min.y), Vec2::splat(22.0));
     right -= 24.0;
-    let options = Rect::from_min_size(pos2(right - 22.0, row.center().y - 11.0), Vec2::splat(22.0));
+    let options = Rect::from_min_size(pos2(right - 22.0, row.min.y), Vec2::splat(22.0));
     let new_resp = ui.interact(new_chat, egui::Id::unique("chat_new"), Sense::click()).tip(tr("New chat"));
     let opt_resp = ui.interact(options, egui::Id::unique("chat_options"), Sense::click()).tip(tr("Conversations and settings"));
     for (r, resp, icon) in [(new_chat, &new_resp, Icon::Plus), (options, &opt_resp, Icon::Dots)] {
         if resp.hovered() {
-            ui.painter().rect_filled(r, CornerRadius::same(5), t.hover);
+            ui.painter().rect_filled(r, CornerRadius::same(6), t.hover);
         }
-        icons::paint(ui.painter(), Rect::from_center_size(r.center(), Vec2::splat(14.0)), icon, t.icon);
+        icons::paint(ui.painter(), Rect::from_center_size(r.center(), Vec2::splat(13.0)), icon, t.icon);
     }
     a11y::button(&new_resp, tr("New chat"));
     a11y::button(&opt_resp, tr("Conversations and settings"));
@@ -2571,18 +2564,16 @@ fn header(app: &mut FigApp, ui: &mut Ui, t: &Tokens, width: f32) {
         app.run("ai.chat.new", json!({}));
         app.ui.chat.stick = true;
     }
-    // "FigCraft AI", and under it which conversation this is.
-    let left = mark.max.x + 8.0;
-    let room = (options.min.x - 6.0 - left).max(20.0);
-    ui.painter().text(pos2(left, row.min.y + 5.0), Align2::LEFT_TOP, tr("sycnUI AI"), semibold(13.0), t.text);
+    let room = (options.min.x - 8.0 - row.min.x).max(20.0);
     let title = active_title(app).unwrap_or_else(|| tr("Your design partner").to_string());
-    let sub = widgets::elide_font(ui, &title, room - 6.0, regular(11.0));
-    ui.painter().text(pos2(left, row.min.y + 22.0), Align2::LEFT_TOP, &sub, regular(11.0), t.text_secondary);
-    let chev = Rect::from_min_size(pos2(left + room - 10.0, row.min.y + 23.0), Vec2::splat(10.0));
+    let sub = widgets::elide_font(ui, &title, room - 14.0, regular(11.0));
+    let text_g = ui.painter().layout_no_wrap(sub, regular(11.0), t.text_secondary);
+    let tx = row.min.x + 2.0;
+    let chev = Rect::from_center_size(pos2(tx + text_g.size().x + 8.0, row.center().y), Vec2::splat(9.0));
+    ui.painter().galley(pos2(tx, row.center().y - text_g.size().y / 2.0), text_g, t.text_secondary);
     icons::paint(ui.painter(), chev, Icon::Chevron, t.icon_secondary);
     chat_menu(app, &opt_resp, t);
-    rename_field(app, ui, t, Rect::from_min_size(pos2(left, row.min.y + 18.0), vec2(room, 20.0)));
-    // The panel's edge, on the side facing the canvas.
+    rename_field(app, ui, t, Rect::from_min_size(pos2(row.min.x, row.min.y), vec2(room, 22.0)));
     ui.painter().line_segment([full.left_bottom(), full.right_bottom()], Stroke::new(1.0, t.border));
 }
 

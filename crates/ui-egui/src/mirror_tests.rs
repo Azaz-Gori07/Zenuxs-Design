@@ -7,8 +7,8 @@ use egui::pos2;
 use figcraft_engine::Session;
 use serde_json::json;
 
+use crate::PANEL_DEFAULT;
 use crate::layers_drag_tests::Ui;
-use crate::{PANEL_DEFAULT, layers};
 
 const WINDOW_W: f32 = 1440.0;
 
@@ -39,7 +39,7 @@ fn the_design_panel_is_on_the_left_and_the_layers_on_the_right() {
     let u = ui(true);
     let (left, right) = canvas(&u);
     assert_eq!(left, PANEL_DEFAULT, "the Design panel from the window's left edge");
-    assert_eq!(right, WINDOW_W - layers::RAIL_WIDTH - PANEL_DEFAULT, "the layers panel and the rail on the right");
+    assert_eq!(right, WINDOW_W - PANEL_DEFAULT, "the layers panel on the right");
     // egui keeps a point between a side panel and the canvas, on the canvas side.
     let design = u.app.ui.right_panel_rect.expect("the Design panel drew");
     assert_eq!((design.min.x, design.max.x), (0.0, PANEL_DEFAULT - 1.0));
@@ -50,7 +50,7 @@ fn the_design_panel_is_on_the_left_and_the_layers_on_the_right() {
 fn an_english_window_is_as_it_was() {
     let u = ui(false);
     let (left, right) = canvas(&u);
-    assert_eq!((left, right), (layers::RAIL_WIDTH + PANEL_DEFAULT, WINDOW_W - PANEL_DEFAULT));
+    assert_eq!((left, right), (PANEL_DEFAULT, WINDOW_W - PANEL_DEFAULT));
     let design = u.app.ui.right_panel_rect.expect("the Design panel drew");
     assert_eq!((design.min.x, design.max.x), (WINDOW_W - PANEL_DEFAULT + 1.0, WINDOW_W));
     assert!(!u.ctx.global_style().right_to_left);
@@ -77,7 +77,7 @@ fn closing_the_layers_panel_gives_the_canvas_the_right_side() {
     let mut u = ui(true);
     u.app.ui.close_left_panel();
     u.frame(vec![]);
-    assert_eq!(canvas(&u), (PANEL_DEFAULT, WINDOW_W - layers::RAIL_WIDTH), "only the rail is left on the right");
+    assert_eq!(canvas(&u), (PANEL_DEFAULT, WINDOW_W), "closing layers gives canvas the right side");
 }
 
 #[test]
@@ -86,7 +86,7 @@ fn switching_back_unmirrors_the_window_and_egui() {
     u.app.ui.mirrored = false;
     u.frame(vec![]);
     u.frame(vec![]);
-    assert_eq!(canvas(&u), (layers::RAIL_WIDTH + PANEL_DEFAULT, WINDOW_W - PANEL_DEFAULT));
+    assert_eq!(canvas(&u), (PANEL_DEFAULT, WINDOW_W - PANEL_DEFAULT));
     assert!(!u.ctx.global_style().right_to_left);
 }
 
