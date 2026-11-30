@@ -147,6 +147,7 @@ fn edges_and_corners_resize_the_window() {
 fn tabs_and_new_tab_keep_their_clicks() {
     let mut u = Ui::new(TitleBar::Custom);
     u.app.ui.home = true;
+    u.frame(vec![]);
     // The open file's tab switches to it.
     assert!(u.click(pos2(100.0, 20.0)).is_empty());
     assert!(!u.app.ui.home);

@@ -122,15 +122,16 @@ pub fn right_panel(app: &mut FigApp, ui: &mut Ui) {
     let t = Tokens::get(ui.ctx());
     let edge = ui.max_rect();
     app.ui.right_panel_rect = Some(edge);
-    let card = edge.shrink2(vec2(4.0, 4.0));
+    let card = edge.shrink2(vec2(6.0, 8.0));
     if card.width() >= 40.0 && card.height() >= 40.0 {
-        crate::theme::paint_liquid_glass(ui.painter(), card, 14, &t, app.reduce_motion(), false);
+        crate::theme::paint_liquid_glass(ui.painter(), card, 16, &t, app.reduce_motion(), false);
     }
     let w = ui.available_width();
+    ui.add_space(8.0);
 
     // Two-tab segmented capsule: AI Studio | Properties (matches Image 1, zero duplicate bars).
     let (tabs, _) = ui.allocate_exact_size(vec2(w, 42.0), Sense::hover());
-    let track = Rect::from_min_size(pos2(tabs.min.x + 12.0, tabs.center().y - 14.0), vec2((w - 24.0).max(40.0), 28.0));
+    let track = Rect::from_min_size(pos2(card.min.x + 10.0, tabs.center().y - 14.0), vec2((card.width() - 20.0).max(40.0), 28.0));
     ui.painter().rect_filled(track, CornerRadius::same(14), t.field);
     ui.painter().rect_stroke(track, CornerRadius::same(14), Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
 
@@ -163,7 +164,7 @@ pub fn right_panel(app: &mut FigApp, ui: &mut Ui) {
             }
         }
     }
-    ui.painter().line_segment([pos2(card.min.x + 8.0, tabs.max.y), pos2(card.max.x - 8.0, tabs.max.y)], Stroke::new(1.0, t.border));
+    ui.painter().line_segment([pos2(card.min.x + 10.0, tabs.max.y), pos2(card.max.x - 10.0, tabs.max.y)], Stroke::new(1.0, t.border));
 
     // The AI tab keeps the rest of the panel's height and scrolls inside its own transcript.
     if app.ui.right_tab == RightTab::Chat && app.session.tool.tool != figcraft_engine::ToolId::Comment {

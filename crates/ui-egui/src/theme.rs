@@ -158,8 +158,8 @@ impl Tokens {
         Self {
             dark: true,
             bg: Color32::from_rgb(0x11, 0x11, 0x13),
-            panel: Color32::from_rgb(0x16, 0x16, 0x18),
-            canvas: Color32::from_rgb(0x0D, 0x0D, 0x0F),
+            panel: Color32::from_rgb(0x13, 0x13, 0x16),
+            canvas: Color32::from_rgb(0x14, 0x14, 0x16),
             border: Color32::from_rgb(0x26, 0x26, 0x2A),
             border_strong: Color32::from_rgb(0x38, 0x38, 0x3E),
             text: Color32::from_rgb(0xF4, 0xF4, 0xF5),
@@ -185,7 +185,7 @@ impl Tokens {
             warning: Color32::from_rgb(0xFF, 0xCD, 0x29),
             guide: Color32::from_rgb(0xF2, 0x48, 0x22),
             tab_bar: Color32::from_rgb(0x0E, 0x0E, 0x10),
-            tab_active: Color32::from_rgb(0x1A, 0x1A, 0x1E),
+            tab_active: Color32::from_rgb(0x24, 0x24, 0x29),
             shadow: Color32::from_black_alpha(110),
             menu: Color32::from_rgb(0x16, 0x16, 0x19),
             menu_text: Color32::from_rgb(0xF4, 0xF4, 0xF5),
@@ -209,7 +209,7 @@ impl Tokens {
 /// fill with opaque fallback when `reduce_motion` is on, specular top sheen, and hairline rim).
 pub fn paint_liquid_glass(painter: &egui::Painter, rect: egui::Rect, radius: u8, t: &Tokens, reduce_motion: bool, prominent: bool) {
     let r = f32::from(radius);
-    let shadows = if t.dark { [(7.0, 8u8), (3.5, 16), (1.0, 26)] } else { [(6.0, 5u8), (3.0, 10), (1.0, 16)] };
+    let shadows = if t.dark { [(10.0, 10u8), (5.0, 20), (1.5, 34)] } else { [(8.0, 6u8), (4.0, 12), (1.0, 18)] };
     for (expand, alpha) in shadows {
         painter.rect_filled(
             rect.expand(expand).translate(egui::vec2(0.0, expand * 0.45)),
@@ -221,9 +221,9 @@ pub fn paint_liquid_glass(painter: &egui::Painter, rect: egui::Rect, radius: u8,
     let fill = if reduce_motion {
         t.panel
     } else if t.dark {
-        Color32::from_rgba_unmultiplied(t.panel.r(), t.panel.g(), t.panel.b(), if prominent { 232 } else { 212 })
+        Color32::from_rgba_unmultiplied(t.panel.r(), t.panel.g(), t.panel.b(), if prominent { 240 } else { 228 })
     } else {
-        Color32::from_rgba_unmultiplied(t.panel.r(), t.panel.g(), t.panel.b(), if prominent { 242 } else { 224 })
+        Color32::from_rgba_unmultiplied(t.panel.r(), t.panel.g(), t.panel.b(), if prominent { 246 } else { 236 })
     };
     painter.rect_filled(rect, egui::CornerRadius::same(radius), fill);
 
@@ -231,16 +231,16 @@ pub fn paint_liquid_glass(painter: &egui::Painter, rect: egui::Rect, radius: u8,
     if !reduce_motion && rect.height() >= 18.0 {
         let sheen_h = (rect.height() * 0.36).clamp(8.0, 20.0);
         let sheen = egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), sheen_h));
-        let top_col = if t.dark { Color32::from_white_alpha(9) } else { Color32::from_white_alpha(64) };
+        let top_col = if t.dark { Color32::from_white_alpha(8) } else { Color32::from_white_alpha(72) };
         painter.rect_filled(sheen, egui::CornerRadius { nw: radius, ne: radius, sw: 0, se: 0 }, top_col);
     }
 
     let rim =
-        if t.dark { Color32::from_white_alpha(if prominent { 36 } else { 28 }) } else { Color32::from_black_alpha(if prominent { 28 } else { 20 }) };
+        if t.dark { Color32::from_white_alpha(if prominent { 42 } else { 32 }) } else { Color32::from_black_alpha(if prominent { 28 } else { 22 }) };
     painter.rect_stroke(rect, egui::CornerRadius::same(radius), Stroke::new(1.0, rim), egui::StrokeKind::Inside);
 
     if rect.width() > r * 2.0 + 4.0 {
-        let spec = if t.dark { Color32::from_white_alpha(44) } else { Color32::from_white_alpha(200) };
+        let spec = if t.dark { Color32::from_white_alpha(48) } else { Color32::from_white_alpha(210) };
         painter.line_segment([egui::pos2(rect.min.x + r, rect.min.y + 0.75), egui::pos2(rect.max.x - r, rect.min.y + 0.75)], Stroke::new(1.0, spec));
     }
 }

@@ -263,7 +263,9 @@ impl FigApp {
         self.sync_dev_mode();
         self.end_pen_outside_design();
         tabs::relink_presents(self);
-        tabs::tab_bar(self, ui);
+        if self.ui.present.is_some() || !self.ui.presents.is_empty() || (self.has_files() && !self.ui.home) {
+            tabs::tab_bar(self, ui);
+        }
         // Control/window work and this pass's physical tab click may have replaced the owner.
         // A shared field ID in that replacement must never consume the old commit marker.
         let field_save = shortcuts::revalidate_field_save(self, &ctx, field_save);
@@ -338,12 +340,16 @@ impl FigApp {
             let room = ui.available_rect_before_wrap();
             if start != mirrored { (room.min.x + w, 1.0) } else { (room.max.x - w, -1.0) }
         };
+        let backdrop = self.workspace_backdrop(&ctx, &t);
+        let prev_sep_stroke = ui.style().visuals.widgets.noninteractive.bg_stroke;
+        // Hide egui's 1px vertical panel separator visually over the continuous canvas while preserving layout widths.
+        ui.style_mut().visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, egui::Color32::TRANSPARENT);
         if left_open {
             if !narrow {
                 let (x, grows) = edge(ui, true, left_w);
                 edges.push(("left", x, left_w, grows));
             }
-            side(true, "left_panel").resizable(false).exact_size(left_w).frame(egui::Frame::NONE.fill(t.canvas)).show(ui, |ui| {
+            side(true, "left_panel").resizable(false).exact_size(left_w).frame(egui::Frame::NONE.fill(backdrop)).show(ui, |ui| {
                 let label = match self.ui.left_tab {
                     _ if self.ui.versions.open => i18n::tr("Version history"),
                     LeftTab::File => i18n::tr("Layers"),
@@ -361,13 +367,14 @@ impl FigApp {
                 let (x, grows) = edge(ui, false, right_w);
                 edges.push(("right", x, right_w, grows));
             }
-            side(false, "right_panel").resizable(false).exact_size(right_w).frame(egui::Frame::NONE.fill(t.canvas)).show(ui, |ui| {
+            side(false, "right_panel").resizable(false).exact_size(right_w).frame(egui::Frame::NONE.fill(backdrop)).show(ui, |ui| {
                 let label = right_tab_label(self.ui.right_tab);
                 a11y::region(&mut self.ui.nav, ui, a11y::Region::Properties, egui::accesskit::Role::Pane, label);
                 right::right_panel(self, ui)
             });
         }
-        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(t.canvas)).show(ui, |ui| {
+        ui.style_mut().visuals.widgets.noninteractive.bg_stroke = prev_sep_stroke;
+        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(backdrop)).show(ui, |ui| {
             let worker = self.worker.take();
             let mut worker = worker.unwrap_or_else(|| render_worker::Worker::new(ctx.clone()));
             canvas::show(self, ui, &mut worker);
@@ -447,6 +454,23 @@ impl FigApp {
         // field or an open palette owns the platform IME instead; the early `home`/present paths
         // above make the same single idle observation.
         self.observe_ime(&ctx, !typing && !self.field_focus && self.ui.palette.is_none());
+    }
+}
+
+/// Unified single-color canvas backdrop used behind floating chrome and around the canvas.
+impl FigApp {
+    pub(crate) fn workspace_backdrop(&self, ctx: &egui::Context, t: &theme::Tokens) -> egui::Color32 {
+        self.session
+            .ds()
+            .ok()
+            .and_then(|ds| match ds.doc.node(ds.page).map(|n| &n.kind) {
+                Some(figcraft_doc::NodeKind::Page { background, .. }) => {
+                    let c = theme::doc_c32(ctx, *background);
+                    (c.a() == 255).then_some(c)
+                }
+                _ => None,
+            })
+            .unwrap_or(t.canvas)
     }
 }
 

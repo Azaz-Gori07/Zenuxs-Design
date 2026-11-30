@@ -111,17 +111,19 @@ fn tab_drop_position(visible: &[(usize, Rect)], from: usize, pointer_x: f32) -> 
 /// open/close/reorder animation and tab closing, pausing the presenter when going Home.
 pub fn tab_bar(app: &mut FigApp, ui: &mut Ui) {
     let t = Tokens::get(ui.ctx());
+    let backdrop = app.workspace_backdrop(ui.ctx(), &t);
     let reduce_motion = app.reduce_motion();
-    egui::Panel::top("tab_bar").exact_size(HEIGHT).show_separator_line(false).frame(egui::Frame::NONE.fill(t.canvas)).show(ui, |ui| {
+    egui::Panel::top("tab_bar").exact_size(HEIGHT).show_separator_line(false).frame(egui::Frame::NONE.fill(backdrop)).show(ui, |ui| {
         let rect = ui.max_rect();
-        let buttons_w = if app.ui.title_bar == TitleBar::Custom { window_buttons(app, ui, rect) } else { 0.0 };
+        let backdrop_ink = backdrop_icon_ink(backdrop, &t);
+        let buttons_w = if app.ui.title_bar == TitleBar::Custom { window_buttons(app, ui, rect, backdrop_ink) } else { 0.0 };
         let cap_y0 = rect.center().y - 16.0;
         let cap_y1 = rect.center().y + 16.0;
-        let start_x = rect.min.x + if app.ui.title_bar == TitleBar::Inset { 76.0 } else { 8.0 };
+        let start_x = rect.min.x + if app.ui.title_bar == TitleBar::Inset { 76.0 } else { 10.0 };
         let mut x = start_x;
-        // Main menu + Home buttons inside top-left capsule (`8 + 24 + 24 = 56` keeps tab X aligned).
-        let menu_r = Rect::from_center_size(pos2(x + 12.0, rect.center().y), Vec2::splat(24.0));
-        x += 24.0;
+        // Main menu + Home buttons inside top-left capsule (`10 + 22 + 24 = 56` keeps tab X aligned).
+        let menu_r = Rect::from_center_size(pos2(x + 11.0, rect.center().y), Vec2::splat(24.0));
+        x += 22.0;
         let home_w = home_tab_width();
         let home_x = x;
         x += home_w;
@@ -151,8 +153,8 @@ pub fn tab_bar(app: &mut FigApp, ui: &mut Ui) {
             + present_layout.widths.iter().sum::<f32>()
             + if present_layout.overflow { OVERFLOW_WIDTH } else { 0.0 };
         let cap_left_end = (x + tabs_total_w + 42.0).min(rect.max.x - buttons_w - 40.0);
-        let left_cap = Rect::from_min_max(pos2(start_x - 4.0, cap_y0), pos2(cap_left_end, cap_y1));
-        crate::theme::paint_liquid_glass(ui.painter(), left_cap, 16, &t, reduce_motion, false);
+        let left_cap = Rect::from_min_max(pos2(start_x - 2.0, cap_y0), pos2(cap_left_end, cap_y1));
+        crate::theme::paint_liquid_glass(ui.painter(), left_cap, 17, &t, reduce_motion, false);
 
         let mresp = ui.interact(menu_r, ui.scope_id().with("top_main_menu"), Sense::click()).tip(tr("Main menu"));
         if mresp.hovered() || app.ui.main_menu {
@@ -278,7 +280,7 @@ pub fn tab_bar(app: &mut FigApp, ui: &mut Ui) {
             app.run("file.new", json!({}));
             app.ui.home = false;
         }
-        let theme_r = theme_toggle(app, ui, &t, rect, buttons_w);
+        let theme_r = theme_toggle(app, ui, &t, rect, buttons_w, backdrop_ink);
         top_bar_capsules_and_drag(app, ui, &t, rect, left_cap, theme_r, workspace_chrome, reduce_motion);
         apply_tab_bar_actions(app, ui, switch, close_present_tab, to_present, detach, reorder, close, !opening.is_empty());
     });
@@ -363,6 +365,70 @@ fn top_bar_capsules_and_drag(
     }
 }
 
+/// Home-screen single-bar window chrome: renders theme toggle, custom window buttons, and
+/// (when open documents exist) compact tab pills + `+` next to the `sycnUI` brand so Home never
+/// stacks a second header bar on top of its navigation bar.
+pub(crate) fn home_top_chrome(app: &mut FigApp, ui: &mut Ui, t: &Tokens, bar: Rect) -> (f32, f32) {
+    let backdrop_ink = backdrop_icon_ink(t.canvas, t);
+    let buttons_w = if app.ui.title_bar == TitleBar::Custom { window_buttons(app, ui, bar, backdrop_ink) } else { 0.0 };
+    let theme_r = theme_toggle(app, ui, t, bar, buttons_w, backdrop_ink);
+    let right_bound = theme_r.min.x - 10.0;
+
+    let mut x = bar.min.x + 96.0;
+    let document_tabs: Vec<usize> = app.session.docs.iter().enumerate().filter_map(|(i, d)| app.shows(d.uid).then_some(i)).collect();
+    if !document_tabs.is_empty() && x + 120.0 < right_bound {
+        let mut switch = None;
+        let max_tabs = 2usize;
+        let shown: Vec<usize> = document_tabs.iter().copied().take(max_tabs).collect();
+        let tab_w = ((right_bound - x - 44.0).min(shown.len() as f32 * 120.0) / shown.len() as f32).max(64.0);
+        for &i in &shown {
+            let d = &app.session.docs[i];
+            let r = Rect::from_center_size(pos2(x + tab_w / 2.0, bar.center().y), vec2(tab_w - 4.0, 28.0));
+            let resp = ui.interact(r, ui.scope_id().with(("home_tab", d.uid)), Sense::click());
+            crate::a11y::tab(&resp, &d.doc.name, false);
+            ui.painter().rect_filled(r, CornerRadius::same(14), if resp.hovered() { t.hover } else { t.field });
+            ui.painter().rect_stroke(r, CornerRadius::same(14), Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
+            icons::paint(
+                ui.painter(),
+                Rect::from_center_size(pos2(r.min.x + 14.0, r.center().y), Vec2::splat(13.0)),
+                icons::file_mark(d.doc.kind),
+                t.accent_text,
+            );
+            crate::bidi::paint_name(
+                ui.painter(),
+                pos2(r.min.x + 26.0, r.center().y),
+                &d.doc.name,
+                regular(11.0),
+                t.text,
+                (r.width() - 34.0).max(0.0),
+            );
+            if resp.clicked() {
+                switch = Some(i);
+            }
+            x += tab_w;
+        }
+        let nr = Rect::from_center_size(pos2(x + 14.0, bar.center().y), Vec2::splat(26.0));
+        let nresp = ui.interact(nr, ui.scope_id().with("home_newtab"), Sense::click()).tip(crate::shortcuts::tip(tr("New design file"), "file.new"));
+        if nresp.hovered() {
+            ui.painter().rect_filled(nr, CornerRadius::same(13), t.hover);
+        }
+        icons::paint(ui.painter(), Rect::from_center_size(nr.center(), Vec2::splat(14.0)), Icon::Plus, t.icon);
+        if nresp.clicked() {
+            app.run("file.new", json!({}));
+            app.ui.home = false;
+        }
+        x += 34.0;
+        if let Some(i) = switch {
+            app.run("doc.switch", json!({"index": i}));
+            app.ui.home = false;
+        }
+    }
+    if app.ui.title_bar == TitleBar::Custom && right_bound > x {
+        drag_free_space(ui, bar, x, right_bound, 0);
+    }
+    (x, right_bound)
+}
+
 /// Top-Center Liquid Glass mode capsule: `Design | Prototype | Dev Mode`.
 fn top_center_mode_capsule(app: &mut FigApp, ui: &mut Ui, t: &Tokens, bar: Rect, min_x: f32, max_x: f32, reduce_motion: bool) -> Option<Rect> {
     let modes = [(crate::RightTab::Design, tr("Design")), (crate::RightTab::Prototype, tr("Prototype")), (crate::RightTab::Inspect, "Dev Mode")];
@@ -389,9 +455,9 @@ fn top_center_mode_capsule(app: &mut FigApp, ui: &mut Ui, t: &Tokens, bar: Rect,
         let resp = ui.interact(r, ui.scope_id().with(("top_mode", idx)), Sense::click()).on_hover_text(*label);
         crate::a11y::tab(&resp, label, active);
         if active {
-            ui.painter().rect_filled(r, CornerRadius::same(14), t.accent);
+            ui.painter().rect_filled(r, CornerRadius::same(13), t.accent);
         } else if resp.hovered() {
-            ui.painter().rect_filled(r, CornerRadius::same(14), t.hover);
+            ui.painter().rect_filled(r, CornerRadius::same(13), t.hover);
         }
         let col = if active {
             t.accent_on
@@ -434,11 +500,11 @@ fn top_right_actions_capsule(app: &mut FigApp, ui: &mut Ui, t: &Tokens, bar: Rec
     let cy = cap.center().y;
     let share_r = Rect::from_min_size(pos2(cap.max.x - 4.0 - share_w, cy - 12.0), vec2(share_w, 24.0));
     let sresp = ui.interact(share_r, ui.scope_id().with("share"), Sense::click()).tip(tr("Share: live session, export"));
-    ui.painter().rect_filled(share_r, CornerRadius::same(14), if sresp.hovered() { t.accent_hover } else { t.accent });
+    ui.painter().rect_filled(share_r, CornerRadius::same(12), if sresp.hovered() { t.accent_hover } else { t.accent });
     ui.painter().galley(share_r.center() - share_g.size() / 2.0, share_g, t.accent_on);
     crate::live::share_popover(app, &sresp);
 
-    let exp_r = Rect::from_min_size(pos2(share_r.min.x - 4.0 - export_w, cy - 14.0), vec2(export_w, 28.0));
+    let exp_r = Rect::from_min_size(pos2(share_r.min.x - 4.0 - export_w, cy - 12.0), vec2(export_w, 24.0));
     let eresp = ui.interact(exp_r, ui.scope_id().with("top_export"), Sense::click()).tip(crate::shortcuts::tip(tr("Export"), "file.export"));
     if eresp.hovered() {
         ui.painter().rect_filled(exp_r, CornerRadius::same(12), t.hover);
@@ -448,7 +514,7 @@ fn top_right_actions_capsule(app: &mut FigApp, ui: &mut Ui, t: &Tokens, bar: Rec
         app.run("file.export", json!({}));
     }
 
-    let play_r = Rect::from_min_size(pos2(exp_r.min.x - 4.0 - play_w, cy - 14.0), vec2(play_w, 28.0));
+    let play_r = Rect::from_min_size(pos2(exp_r.min.x - 4.0 - play_w, cy - 12.0), vec2(play_w, 24.0));
     let (tri_r, chev_r) = (
         Rect::from_min_max(play_r.min, pos2(play_r.max.x - 14.0, play_r.max.y)),
         Rect::from_min_max(pos2(play_r.max.x - 14.0, play_r.min.y), play_r.max),
@@ -530,14 +596,14 @@ fn home_tab_width() -> f32 {
 /// The Home tab inside the top-left capsule; returns its width.
 fn home_tab(app: &mut FigApp, ui: &mut Ui, t: &Tokens, x: f32, cap: Rect) -> f32 {
     let w = home_tab_width();
-    let hr = Rect::from_center_size(pos2(x + w / 2.0, cap.center().y), vec2(w, 28.0));
+    let hr = Rect::from_center_size(pos2(x + w / 2.0, cap.center().y), vec2(w, 26.0));
     let hresp = ui.interact(hr, ui.scope_id().with("home"), Sense::click()).tip(tr("Home"));
     let home_active = (app.ui.home || !app.has_files()) && app.ui.present.is_none();
     crate::a11y::tab(&hresp, tr("Home"), home_active);
     if home_active {
-        ui.painter().rect_filled(hr, CornerRadius::same(10), t.selected_row);
+        ui.painter().rect_filled(hr, CornerRadius::same(13), t.selected_row);
     } else if hresp.hovered() {
-        ui.painter().rect_filled(hr, CornerRadius::same(10), t.hover);
+        ui.painter().rect_filled(hr, CornerRadius::same(13), t.hover);
     }
     icons::paint(ui.painter(), Rect::from_center_size(hr.center(), Vec2::splat(16.0)), Icon::Home, t.icon);
     if hresp.clicked() {
@@ -547,8 +613,14 @@ fn home_tab(app: &mut FigApp, ui: &mut Ui, t: &Tokens, x: f32, cap: Rect) -> f32
     w
 }
 
+/// Foreground icon colour that stays legible over the unified canvas backdrop regardless of UI theme.
+fn backdrop_icon_ink(backdrop: Color32, t: &Tokens) -> Color32 {
+    let lum = 0.2126 * f32::from(backdrop.r()) + 0.7152 * f32::from(backdrop.g()) + 0.0722 * f32::from(backdrop.b());
+    if lum < 128.0 { Color32::from_rgb(0xF4, 0xF4, 0xF5) } else { t.icon }
+}
+
 /// The theme toggle, left of the window buttons; returns its rect.
-fn theme_toggle(app: &mut FigApp, ui: &mut Ui, t: &Tokens, rect: Rect, buttons_w: f32) -> Rect {
+fn theme_toggle(app: &mut FigApp, ui: &mut Ui, t: &Tokens, rect: Rect, buttons_w: f32, ink: Color32) -> Rect {
     let theme_r = Rect::from_center_size(pos2(rect.max.x - buttons_w - 26.0, rect.center().y), Vec2::splat(BAR_BUTTON));
     let tresp = ui.interact(theme_r, ui.scope_id().with("theme"), Sense::click()).tip(tr("Toggle light/dark theme"));
     if tresp.hovered() {
@@ -558,7 +630,7 @@ fn theme_toggle(app: &mut FigApp, ui: &mut Ui, t: &Tokens, rect: Rect, buttons_w
         ui.painter(),
         Rect::from_center_size(theme_r.center(), Vec2::splat(BAR_ICON)),
         if app.ui.dark { Icon::Sun } else { Icon::Moon },
-        t.icon,
+        ink,
     );
     if tresp.clicked() {
         let cmd = if app.ui.dark { "view.themeLight" } else { "view.themeDark" };
@@ -683,15 +755,15 @@ fn paint_tab(ui: &Ui, t: &Tokens, tab: &TabPaint) {
     let paint_r = r.translate(vec2(-28.0 * (1.0 - progress).powi(2), 0.0));
     let painter = ui.painter().with_clip_rect(r);
     if active {
-        painter.rect_filled(paint_r.shrink2(vec2(2.0, 5.0)), CornerRadius::same(11), t.tab_active.linear_multiply(progress));
+        painter.rect_filled(paint_r.shrink2(vec2(3.0, 8.0)), CornerRadius::same(12), t.tab_active.linear_multiply(progress));
         painter.rect_stroke(
-            paint_r.shrink2(vec2(2.0, 5.0)),
-            CornerRadius::same(11),
+            paint_r.shrink2(vec2(3.0, 8.0)),
+            CornerRadius::same(12),
             Stroke::new(1.0, t.border.linear_multiply(progress)),
             egui::StrokeKind::Inside,
         );
     } else if hovered || close_hovered {
-        painter.rect_filled(paint_r.shrink2(vec2(2.0, 5.0)), CornerRadius::same(11), t.hover.linear_multiply(progress));
+        painter.rect_filled(paint_r.shrink2(vec2(3.0, 8.0)), CornerRadius::same(12), t.hover.linear_multiply(progress));
     }
     icons::paint(
         &painter,
@@ -902,7 +974,7 @@ pub fn live_lost(app: &FigApp, uid: u64) -> bool {
 }
 
 /// Minimise, maximise/restore and close at the right end of the title bar; returns their width.
-fn window_buttons(app: &mut FigApp, ui: &mut Ui, bar: Rect) -> f32 {
+fn window_buttons(app: &mut FigApp, ui: &mut Ui, bar: Rect, ink: Color32) -> f32 {
     const W: f32 = 46.0;
     let t = Tokens::get(ui.ctx());
     let max = ui.input(|i| i.viewport().maximized.unwrap_or(false));
@@ -919,7 +991,7 @@ fn window_buttons(app: &mut FigApp, ui: &mut Ui, bar: Rect) -> f32 {
         let r = Rect::from_min_size(pos2(bar.max.x - W * (3 - k) as f32, bar.min.y), vec2(W, bar.height()));
         let resp = ui.interact(r, ui.scope_id().with(("window_button", k)), Sense::click()).tip(tip);
         let close = k == 2;
-        let mut col = t.icon;
+        let mut col = ink;
         if resp.hovered() {
             // Closing turns the button red, the others take the hover tint.
             let fill = if close { Color32::from_rgb(0xE8, 0x11, 0x23) } else { t.hover };

@@ -211,21 +211,22 @@ fn top_nav(app: &mut FigApp, ui: &mut Ui, t: &Tokens, bar: Rect) {
     let cy = bar.center().y;
     crate::theme::paint_app_icon(ui, Rect::from_center_size(pos2(bar.min.x + 28.0, cy), vec2(22.0, 22.0)));
     crate::theme::paint_wordmark(ui.painter(), pos2(bar.min.x + 48.0, cy), 14.5, t);
+    let (left_end, right_bound) = crate::tabs::home_top_chrome(app, ui, t, bar);
 
     // Centered horizontal navigation tabs (Recents, Online, Templates) + Plugins & MCP trigger.
     let mut tab_widths = [0.0f32; 3];
     for (idx, (_, _, label)) in Section::ALL.iter().enumerate() {
         let g = ui.painter().layout_no_wrap(tr(label).to_owned(), semibold(12.5), t.text);
-        tab_widths[idx] = g.size().x + 24.0;
+        tab_widths[idx] = g.size().x + 22.0;
     }
     let mcp_g = ui.painter().layout_no_wrap("Plugins & MCP".to_owned(), semibold(12.5), t.text);
-    let mcp_w = mcp_g.size().x + 24.0;
+    let mcp_w = mcp_g.size().x + 22.0;
     let total_tabs_w: f32 = tab_widths.iter().sum::<f32>() + mcp_w;
 
-    // Right controls: search input + ⌘K palette button + Preferences pill.
+    // Right controls inside `right_bound` (left of theme toggle & window buttons): Preferences, ⌘K, Search.
     let pref_g = ui.painter().layout_no_wrap(tr("Preferences").to_owned(), regular(11.5), t.text);
     let pref_w = (26.0 + pref_g.size().x + 12.0).max(96.0);
-    let pref_r = Rect::from_center_size(pos2(bar.max.x - 16.0 - pref_w / 2.0, cy), vec2(pref_w, 28.0));
+    let pref_r = Rect::from_center_size(pos2(right_bound - pref_w / 2.0, cy), vec2(pref_w, 28.0));
     let key_label = figcraft_engine::keymap::display("Cmd+,", crate::shortcuts::platform());
     let pref_resp = ui.interact(pref_r, ui.scope_id().with("home_preferences"), Sense::click()).tip(format!("{} ({})", tr("Preferences"), key_label));
     a11y::button(&pref_resp, tr("Preferences"));
@@ -238,21 +239,25 @@ fn top_nav(app: &mut FigApp, ui: &mut Ui, t: &Tokens, bar: Rect) {
         app.ui.preferences = !app.ui.preferences;
     }
 
-    let k_r = Rect::from_center_size(pos2(pref_r.min.x - 24.0, cy), vec2(32.0, 26.0));
+    let k_text = crate::toolbar::pretty_shortcut("Cmd+K");
+    let k_g = ui.painter().layout_no_wrap(k_text, semibold(10.5), t.text_secondary);
+    let k_w = (k_g.size().x + 14.0).max(34.0);
+    let k_r = Rect::from_center_size(pos2(pref_r.min.x - 8.0 - k_w / 2.0, cy), vec2(k_w, 26.0));
     let kresp = ui.interact(k_r, ui.scope_id().with("home_palette"), Sense::click()).tip(tr("Actions"));
     if kresp.hovered() {
         ui.painter().rect_filled(k_r, CornerRadius::same(7), t.hover);
     }
     ui.painter().rect_stroke(k_r, CornerRadius::same(7), Stroke::new(1.0, t.border), StrokeKind::Inside);
-    ui.painter().text(k_r.center(), Align2::CENTER_CENTER, crate::toolbar::pretty_shortcut("Cmd+K"), semibold(10.5), t.text_secondary);
+    ui.painter().galley(k_r.center() - k_g.size() / 2.0, k_g, t.text_secondary);
     if kresp.clicked() {
         crate::menus::toggle_palette(&mut app.ui);
     }
 
-    let search_w = if bar.width() >= 980.0 { 190.0 } else { 130.0 };
+    let search_w = if bar.width() >= 1100.0 { 168.0 } else { 116.0 };
     let search_r = Rect::from_min_size(pos2(k_r.min.x - 10.0 - search_w, cy - widgets::FIELD_H / 2.0), vec2(search_w, widgets::FIELD_H));
 
-    let tabs_start = (bar.center().x - total_tabs_w / 2.0).max(bar.min.x + 124.0).min((search_r.min.x - 12.0 - total_tabs_w).max(bar.min.x + 124.0));
+    let min_tabs_x = left_end.max(bar.min.x + 124.0);
+    let tabs_start = (bar.center().x - total_tabs_w / 2.0).max(min_tabs_x).min((search_r.min.x - 12.0 - total_tabs_w).max(min_tabs_x));
     let mut tx = tabs_start;
     for (idx, (section, _, label)) in Section::ALL.into_iter().enumerate() {
         let w = tab_widths[idx];
@@ -390,17 +395,17 @@ fn ai_omnibar(app: &mut FigApp, ui: &mut Ui, t: &Tokens) {
     let hero_w = avail.min(680.0);
     let hero_pad = ((avail - hero_w) / 2.0).max(0.0);
 
-    ui.add_space(6.0);
-    let (title_r, _) = ui.allocate_exact_size(vec2(avail, 48.0), Sense::hover());
-    ui.painter().text(pos2(title_r.center().x, title_r.min.y + 16.0), Align2::CENTER_CENTER, "sycnUI", semibold(30.0), t.text);
+    ui.add_space(26.0);
+    let (title_r, _) = ui.allocate_exact_size(vec2(avail, 54.0), Sense::hover());
+    ui.painter().text(pos2(title_r.center().x, title_r.min.y + 18.0), Align2::CENTER_CENTER, "sycnUI", semibold(34.0), t.text);
     ui.painter().text(
-        pos2(title_r.center().x, title_r.min.y + 40.0),
+        pos2(title_r.center().x, title_r.min.y + 46.0),
         Align2::CENTER_CENTER,
         "Prompt to editable system & canvas",
-        regular(13.0),
+        regular(13.5),
         t.text_secondary,
     );
-    ui.add_space(12.0);
+    ui.add_space(16.0);
 
     let box_h = 84.0;
     let (row_r, _) = ui.allocate_exact_size(vec2(avail, box_h), Sense::hover());
@@ -565,7 +570,22 @@ fn recents(app: &mut FigApp, ui: &mut Ui, t: &Tokens) {
     if open {
         app.open_dialog();
     }
-    // Join a file someone shared (compact row directly reachable on Home).
+    ui.add_space(24.0);
+    if crate::home_recents::listed(&app.session.prefs.recent_files).next().is_none() {
+        // A first run: nothing to reopen yet, so offer starter templates immediately below the CTA pills.
+        subheading(ui, t, tr("Start from a template"));
+        let shown: Vec<&Template> = TEMPLATES.iter().take(FIRST_RUN).collect();
+        template_grid(app, ui, t, &shown);
+        ui.add_space(10.0);
+        if widgets::button(ui, tr("See all templates"), false, true).clicked() {
+            app.ui.home_view.section = Section::Templates;
+        }
+    } else {
+        crate::home_recents::section(app, ui, t, "");
+    }
+    ui.add_space(20.0);
+    open_files(app, ui, t, "");
+    // Join a file someone shared (below primary project cards so hero + cards match cleanly).
     subheading(ui, t, tr("Join with a code"));
     ui.scope(|ui| {
         ui.set_max_width(540.0);
@@ -576,19 +596,6 @@ fn recents(app: &mut FigApp, ui: &mut Ui, t: &Tokens) {
         ui.add_space(12.0);
         getting_started(app, ui, t);
     }
-    open_files(app, ui, t, "");
-    if crate::home_recents::listed(&app.session.prefs.recent_files).next().is_none() {
-        // A first run: nothing to reopen yet, so offer something to start from.
-        subheading(ui, t, tr("Start from a template"));
-        let shown: Vec<&Template> = TEMPLATES.iter().take(FIRST_RUN).collect();
-        template_grid(app, ui, t, &shown);
-        ui.add_space(10.0);
-        if widgets::button(ui, tr("See all templates"), false, true).clicked() {
-            app.ui.home_view.section = Section::Templates;
-        }
-        return;
-    }
-    crate::home_recents::section(app, ui, t, "");
 }
 
 /// The Open files list: the documents whose name or path has `query` (lower case; all for ""), a

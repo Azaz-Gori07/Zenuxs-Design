@@ -85,22 +85,25 @@ pub fn left_panel(app: &mut FigApp, ui: &mut Ui) {
     }
     let t = Tokens::get(ui.ctx());
     let full = ui.max_rect();
-    let card = full.shrink2(vec2(4.0, 4.0));
+    let card = full.shrink2(vec2(6.0, 8.0));
     if card.width() >= 40.0 && card.height() >= 40.0 {
-        crate::theme::paint_liquid_glass(ui.painter(), card, 14, &t, app.reduce_motion(), false);
+        crate::theme::paint_liquid_glass(ui.painter(), card, 16, &t, app.reduce_motion(), false);
     }
-
     let prev_spacing_y = ui.spacing().item_spacing.y;
     ui.spacing_mut().item_spacing.y = 0.0;
+    ui.add_space(8.0);
 
-    // Unified top pill tab strip inside Left Card: Layers | Assets | Icons | Market.
-    let (tab_bar_r, _) = ui.allocate_exact_size(vec2(full.width(), 38.0), Sense::hover());
+    // Unified segmented pill tab strip inside Left Card: Layers | Assets | Icons | Market.
+    let (tab_bar_r, _) = ui.allocate_exact_size(vec2(full.width(), 36.0), Sense::hover());
+    let track = Rect::from_min_size(pos2(card.min.x + 6.0, tab_bar_r.center().y - 14.0), vec2((card.width() - 12.0).max(24.0), 28.0));
+    ui.painter().rect_filled(track, CornerRadius::same(14), t.field);
+    ui.painter().rect_stroke(track, CornerRadius::same(14), Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
+
     let tabs = [(LeftTab::File, tr("Layers")), (LeftTab::Assets, tr("Assets")), (LeftTab::Icons, "Icons"), (LeftTab::Market, "Market")];
-    let pad = 8.0;
     let gap = 2.0;
-    let cell_w = ((tab_bar_r.width() - pad * 2.0 - gap * 3.0) / 4.0).max(20.0);
+    let cell_w = ((track.width() - 4.0 - gap * 3.0) / 4.0).max(16.0);
     for (idx, (tab, label)) in tabs.iter().enumerate() {
-        let r = Rect::from_min_size(pos2(tab_bar_r.min.x + pad + idx as f32 * (cell_w + gap), tab_bar_r.center().y - 10.0), vec2(cell_w, 24.0));
+        let r = Rect::from_min_size(pos2(track.min.x + 2.0 + idx as f32 * (cell_w + gap), track.min.y + 2.0), vec2(cell_w, 24.0));
         let active = app.ui.left_tab == *tab;
         let resp = ui.interact(r, ui.scope_id().with(("ltab", idx)), Sense::click()).tip(*label);
         a11y::tab(&resp, label, active);
@@ -116,31 +119,31 @@ pub fn left_panel(app: &mut FigApp, ui: &mut Ui) {
         } else {
             t.text_secondary
         };
-        let shown = crate::widgets::elide_font(ui, label, cell_w - 6.0, semibold(11.0));
-        ui.painter().text(r.center(), Align2::CENTER_CENTER, shown, semibold(11.0), col);
+        let shown = crate::widgets::elide_font(ui, label, cell_w - 4.0, semibold(10.5));
+        ui.painter().text(r.center(), Align2::CENTER_CENTER, shown, semibold(10.5), col);
         if resp.clicked() {
             app.ui.left_tab = *tab;
         }
     }
-    ui.painter().line_segment([pos2(card.min.x + 8.0, tab_bar_r.max.y), pos2(card.max.x - 8.0, tab_bar_r.max.y)], Stroke::new(1.0, t.border));
+    ui.painter().line_segment([pos2(card.min.x + 10.0, tab_bar_r.max.y), pos2(card.max.x - 10.0, tab_bar_r.max.y)], Stroke::new(1.0, t.border));
 
-    // Header row: file name / section + Variables + Minimize controls (64px total header height).
-    let (head, _) = ui.allocate_exact_size(vec2(full.width(), 26.0), Sense::hover());
+    // Header row: file name / section + Variables + Minimize controls.
+    let (head, _) = ui.allocate_exact_size(vec2(full.width(), 28.0), Sense::hover());
     if app.ui.left_tab == LeftTab::Assets {
-        ui.painter().text(pos2(head.min.x + 14.0, head.center().y), Align2::LEFT_CENTER, tr("Assets"), semibold(12.5), t.text);
+        ui.painter().text(pos2(card.min.x + 10.0, head.center().y), Align2::LEFT_CENTER, tr("Assets"), semibold(12.5), t.text);
     } else if app.ui.left_tab == LeftTab::Icons {
-        ui.painter().text(pos2(head.min.x + 14.0, head.center().y), Align2::LEFT_CENTER, "Icons", semibold(12.5), t.text);
+        ui.painter().text(pos2(card.min.x + 10.0, head.center().y), Align2::LEFT_CENTER, "Icons", semibold(12.5), t.text);
     } else if app.ui.left_tab == LeftTab::Market {
-        ui.painter().text(pos2(head.min.x + 14.0, head.center().y), Align2::LEFT_CENTER, "Marketplace", semibold(12.5), t.text);
+        ui.painter().text(pos2(card.min.x + 10.0, head.center().y), Align2::LEFT_CENTER, "Marketplace", semibold(12.5), t.text);
     } else {
         let name = app.session.doc().map(|d| d.name.clone()).unwrap_or_default();
-        let nr = Rect::from_min_max(pos2(head.min.x + 12.0, head.center().y - 10.0), pos2(head.max.x - 58.0, head.center().y + 10.0));
+        let nr = Rect::from_min_max(pos2(card.min.x + 8.0, head.center().y - 10.0), pos2(card.max.x - 54.0, head.center().y + 10.0));
         let start = std::mem::take(&mut app.ui.rename_file);
         if let (Some(new), _) = crate::widgets::rename_field(ui, Id::unique("filename"), &name, nr, semibold(12.5), start) {
             app.run("file.rename", json!({"name": new}));
         }
     }
-    let vr = Rect::from_center_size(pos2(head.max.x - 46.0, head.center().y), vec2(24.0, 24.0));
+    let vr = Rect::from_center_size(pos2(card.max.x - 42.0, head.center().y), vec2(24.0, 24.0));
     let vresp = ui.interact(vr, ui.scope_id().with("left_vars"), Sense::click()).tip(tr("Variables"));
     if vresp.hovered() || app.ui.variables.is_some() {
         ui.painter().rect_filled(vr, CornerRadius::same(6), t.hover);
@@ -149,7 +152,7 @@ pub fn left_panel(app: &mut FigApp, ui: &mut Ui) {
     if vresp.clicked() {
         app.ui.variables.get_or_insert_with(Default::default);
     }
-    let hr = Rect::from_center_size(pos2(head.max.x - 18.0, head.center().y), vec2(24.0, 24.0));
+    let hr = Rect::from_center_size(pos2(card.max.x - 14.0, head.center().y), vec2(24.0, 24.0));
     let hresp = ui.interact(hr, ui.scope_id().with("hideui"), Sense::click()).tip(tr("Minimize"));
     if hresp.hovered() {
         ui.painter().rect_filled(hr, CornerRadius::same(6), t.hover);
@@ -158,7 +161,7 @@ pub fn left_panel(app: &mut FigApp, ui: &mut Ui) {
     if hresp.clicked() {
         app.run("view.minimize", json!({}));
     }
-    ui.painter().line_segment([pos2(card.min.x + 8.0, head.max.y), pos2(card.max.x - 8.0, head.max.y)], Stroke::new(1.0, t.border));
+    ui.painter().line_segment([pos2(card.min.x + 10.0, head.max.y), pos2(card.max.x - 10.0, head.max.y)], Stroke::new(1.0, t.border));
     ui.spacing_mut().item_spacing.y = prev_spacing_y;
     match app.ui.left_tab {
         LeftTab::File => {
