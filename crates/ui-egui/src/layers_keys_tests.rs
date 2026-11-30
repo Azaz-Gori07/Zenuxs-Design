@@ -111,7 +111,7 @@ fn a_canvas_press_gives_arrows_back_to_nudging() {
 /// The middle of `page`'s row in the Pages list, found by clicking down the list until it opens;
 /// then back to `back`.
 fn page_row(u: &mut Ui, page: NodeId, back: NodeId) -> Pos2 {
-    for y in (158..400).step_by(4) {
+    for y in (184..440).step_by(4) {
         let p = pos2(150.0, y as f32);
         u.button(p, true);
         u.button(p, false);

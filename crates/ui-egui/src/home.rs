@@ -25,14 +25,16 @@ pub enum Section {
     Recents,
     Online,
     Templates,
+    Plugins,
 }
 
 impl Section {
-    /// The sidebar, top to bottom.
-    const ALL: [(Section, Icon, &str); 3] = [
+    /// Top navigation tabs, left to right.
+    const ALL: [(Section, Icon, &str); 4] = [
         (Section::Recents, Icon::Home, tr_noop("Recents")),
         (Section::Online, Icon::Online, tr_noop("Online")),
         (Section::Templates, Icon::Assets, tr_noop("Templates")),
+        (Section::Plugins, Icon::Styles, tr_noop("Plugins & MCP")),
     ];
 
     /// The id `ui.set {homeSection}` and `ui.inspect` use.
@@ -41,6 +43,7 @@ impl Section {
             Section::Recents => "recents",
             Section::Online => "online",
             Section::Templates => "templates",
+            Section::Plugins => "plugins",
         }
     }
 
@@ -175,6 +178,7 @@ pub fn show(app: &mut FigApp, ui: &mut Ui) {
                             if app.ui.home_view.file_query.trim().is_empty() {
                                 match app.ui.home_view.section {
                                     Section::Templates => templates(app, ui, &t),
+                                    Section::Plugins => plugins_page(app, ui, &t),
                                     _ => recents(app, ui, &t),
                                 }
                             } else {
@@ -213,15 +217,13 @@ fn top_nav(app: &mut FigApp, ui: &mut Ui, t: &Tokens, bar: Rect) {
     crate::theme::paint_wordmark(ui.painter(), pos2(bar.min.x + 48.0, cy), 14.5, t);
     let (left_end, right_bound) = crate::tabs::home_top_chrome(app, ui, t, bar);
 
-    // Centered horizontal navigation tabs (Recents, Online, Templates) + Plugins & MCP trigger.
-    let mut tab_widths = [0.0f32; 3];
+    // Centered horizontal navigation tabs (Recents, Online, Templates, Plugins & MCP).
+    let mut tab_widths = [0.0f32; 4];
     for (idx, (_, _, label)) in Section::ALL.iter().enumerate() {
         let g = ui.painter().layout_no_wrap(tr(label).to_owned(), semibold(12.5), t.text);
         tab_widths[idx] = g.size().x + 22.0;
     }
-    let mcp_g = ui.painter().layout_no_wrap("Plugins & MCP".to_owned(), semibold(12.5), t.text);
-    let mcp_w = mcp_g.size().x + 22.0;
-    let total_tabs_w: f32 = tab_widths.iter().sum::<f32>() + mcp_w;
+    let total_tabs_w: f32 = tab_widths.iter().sum::<f32>();
 
     // Right controls inside `right_bound` (left of theme toggle & window buttons): Preferences, ⌘K, Search.
     let pref_g = ui.painter().layout_no_wrap(tr("Preferences").to_owned(), regular(11.5), t.text);
@@ -277,18 +279,6 @@ fn top_nav(app: &mut FigApp, ui: &mut Ui, t: &Tokens, bar: Rect) {
             app.ui.home_view.file_query.clear();
         }
         tx += w;
-    }
-
-    if tx + mcp_w + 8.0 <= search_r.min.x {
-        let mr = Rect::from_min_size(pos2(tx, bar.min.y), vec2(mcp_w, bar.height()));
-        let mresp = ui.interact(mr, ui.scope_id().with("home_mcp"), Sense::click()).tip("Configure plugins & MCP servers");
-        if mresp.hovered() {
-            ui.painter().rect_filled(mr.shrink2(vec2(4.0, 10.0)), CornerRadius::same(8), t.hover);
-        }
-        ui.painter().galley(mr.center() - mcp_g.size() / 2.0, mcp_g, if mresp.hovered() { t.text } else { t.text_secondary });
-        if mresp.clicked() {
-            app.run("ai.settings", json!({}));
-        }
     }
 
     ui.scope_builder(egui::UiBuilder::new().max_rect(search_r), |ui| {
@@ -392,41 +382,42 @@ fn subheading(ui: &mut Ui, t: &Tokens, text: &str) {
 /// Centered Raycast-style AI studio omnibar + hero header on the Home stage (Image 2).
 fn ai_omnibar(app: &mut FigApp, ui: &mut Ui, t: &Tokens) {
     let avail = ui.available_width();
-    let hero_w = avail.min(680.0);
+    let hero_w = avail.min(720.0);
     let hero_pad = ((avail - hero_w) / 2.0).max(0.0);
 
-    ui.add_space(26.0);
-    let (title_r, _) = ui.allocate_exact_size(vec2(avail, 54.0), Sense::hover());
-    ui.painter().text(pos2(title_r.center().x, title_r.min.y + 18.0), Align2::CENTER_CENTER, "sycnUI", semibold(34.0), t.text);
+    ui.add_space(36.0);
+    let (title_r, _) = ui.allocate_exact_size(vec2(avail, 84.0), Sense::hover());
+    ui.painter().text(pos2(title_r.center().x, title_r.min.y + 20.0), Align2::CENTER_CENTER, "sycnUI", semibold(36.0), t.text);
     ui.painter().text(
-        pos2(title_r.center().x, title_r.min.y + 46.0),
+        pos2(title_r.center().x, title_r.min.y + 64.0),
         Align2::CENTER_CENTER,
         "Prompt to editable system & canvas",
-        regular(13.5),
+        regular(14.0),
         t.text_secondary,
     );
-    ui.add_space(16.0);
+    ui.add_space(22.0);
 
-    let box_h = 84.0;
+    let box_h = 124.0;
     let (row_r, _) = ui.allocate_exact_size(vec2(avail, box_h), Sense::hover());
     let rect = Rect::from_min_size(pos2(row_r.min.x + hero_pad, row_r.min.y), vec2(hero_w, box_h));
-    crate::theme::paint_liquid_glass(ui.painter(), rect, 16, t, app.reduce_motion(), false);
+    crate::theme::paint_liquid_glass(ui.painter(), rect, 18, t, app.reduce_motion(), false);
 
-    let field_r = Rect::from_min_max(pos2(rect.min.x + 14.0, rect.min.y + 10.0), pos2(rect.max.x - 14.0, rect.max.y - 38.0));
+    let field_r = Rect::from_min_max(pos2(rect.min.x + 18.0, rect.min.y + 14.0), pos2(rect.max.x - 18.0, rect.max.y - 44.0));
     let id = Id::unique("home_ai_omnibar");
     let focused = ui.memory(|m| m.has_focus(id));
     if focused {
-        ui.painter().rect_stroke(rect, CornerRadius::same(16), Stroke::new(1.2, t.accent), StrokeKind::Inside);
+        ui.painter().rect_stroke(rect, CornerRadius::same(18), Stroke::new(1.2, t.accent), StrokeKind::Inside);
     }
 
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(field_r).layout(egui::Layout::top_down(egui::Align::Min)));
     let resp = child.add(
-        egui::TextEdit::singleline(&mut app.ui.home_view.ai_prompt)
+        egui::TextEdit::multiline(&mut app.ui.home_view.ai_prompt)
             .id(id)
             .frame(egui::Frame::NONE)
             .desired_width(field_r.width())
+            .desired_rows(3)
             .hint_text("Describe a screen, type /architect, or drop .figcraft / .svg…")
-            .font(regular(13.0))
+            .font(regular(13.5))
             .text_color(t.text),
     );
     let _ = &resp;
@@ -570,7 +561,7 @@ fn recents(app: &mut FigApp, ui: &mut Ui, t: &Tokens) {
     if open {
         app.open_dialog();
     }
-    ui.add_space(24.0);
+    ui.add_space(48.0);
     if crate::home_recents::listed(&app.session.prefs.recent_files).next().is_none() {
         // A first run: nothing to reopen yet, so offer starter templates immediately below the CTA pills.
         subheading(ui, t, tr("Start from a template"));
@@ -583,15 +574,15 @@ fn recents(app: &mut FigApp, ui: &mut Ui, t: &Tokens) {
     } else {
         crate::home_recents::section(app, ui, t, "");
     }
-    ui.add_space(20.0);
-    open_files(app, ui, t, "");
-    // Join a file someone shared (below primary project cards so hero + cards match cleanly).
+    ui.add_space(16.0);
+    // Join a file someone shared (above Open files so join controls stay immediately reachable).
     subheading(ui, t, tr("Join with a code"));
     ui.scope(|ui| {
         ui.set_max_width(540.0);
         crate::live::join_row(app, ui, 260.0);
     });
     opened_join(app);
+    open_files(app, ui, t, "");
     if !app.session.prefs.getting_started_dismissed {
         ui.add_space(12.0);
         getting_started(app, ui, t);
@@ -701,6 +692,72 @@ fn matches(template: &Template, query: &str, kind: Option<Kind>) -> bool {
         && (q.is_empty()
             || [template.name, template.description, template.kind.label()].into_iter().any(|s| has(s) || has(tr(s)))
             || has(template.size))
+}
+
+/// Full-page Plugins & MCP section inside Home (never opens a cramped modal over Home).
+fn plugins_page(app: &mut FigApp, ui: &mut Ui, t: &Tokens) {
+    heading(ui, t, tr("Plugins & MCP"));
+    ui.label(
+        egui::RichText::new("Manage local WASM plugins, plugin directories, external MCP servers, AI providers, and studio skills.")
+            .font(regular(12.5))
+            .color(t.text_secondary),
+    );
+    ui.add_space(18.0);
+
+    let full_w = ui.available_width();
+    let side_by_side = full_w >= 920.0;
+    if side_by_side {
+        let gap = 24.0;
+        let plugins_w = ((full_w - gap) * 0.38).clamp(320.0, 440.0);
+        let mcp_w = (full_w - gap - plugins_w).max(360.0);
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| {
+                ui.set_width(plugins_w);
+                plugins_card_section(app, ui, t);
+            });
+            ui.add_space(gap);
+            ui.vertical(|ui| {
+                ui.set_width(mcp_w);
+                mcp_ai_card_section(app, ui, t);
+            });
+        });
+    } else {
+        plugins_card_section(app, ui, t);
+        ui.add_space(20.0);
+        mcp_ai_card_section(app, ui, t);
+    }
+}
+
+fn plugins_card_section(app: &mut FigApp, ui: &mut Ui, t: &Tokens) {
+    egui::Frame::NONE
+        .fill(t.panel)
+        .stroke(Stroke::new(1.0, t.border))
+        .corner_radius(CornerRadius::same(14))
+        .inner_margin(egui::Margin::same(18))
+        .show(ui, |ui| {
+            ui.label(egui::RichText::new(tr("Plugins")).font(semibold(15.0)).color(t.text));
+            ui.add_space(4.0);
+            ui.label(egui::RichText::new("Sandboxed WASM extensions and plugin directories").font(regular(11.5)).color(t.text_secondary));
+            ui.add_space(12.0);
+            crate::dialogs::plugins_ui::embedded_plugins(app, ui, t);
+        });
+}
+
+fn mcp_ai_card_section(app: &mut FigApp, ui: &mut Ui, t: &Tokens) {
+    egui::Frame::NONE
+        .fill(t.panel)
+        .stroke(Stroke::new(1.0, t.border))
+        .corner_radius(CornerRadius::same(14))
+        .inner_margin(egui::Margin::same(18))
+        .show(ui, |ui| {
+            ui.label(egui::RichText::new("MCP & AI Studio").font(semibold(15.0)).color(t.text));
+            ui.add_space(4.0);
+            ui.label(
+                egui::RichText::new("External MCP servers, model providers, API keys, and custom skills").font(regular(11.5)).color(t.text_secondary),
+            );
+            ui.add_space(12.0);
+            crate::dialogs::ai_settings::embedded_page(app, ui);
+        });
 }
 
 /// Draw template search and kind filter, show no-match guidance and a "Show all templates"

@@ -24,15 +24,15 @@ const FLYOUT_GAP: f32 = 2.0;
 // The pill's grid: every state of it (the tools, the vector and shape builder ones) is laid out on
 // one 32 pt cell, PAD in from its ends and GAP between its top-level items, the divider included.
 /// A toolbar button's size: the cell everything in the pill is placed on.
-const TOOL_CELL: f32 = 32.0;
+const TOOL_CELL: f32 = 36.0;
 /// The pill's left and right padding.
-const PAD: f32 = 8.0;
+const PAD: f32 = 12.0;
 /// Between the pill's top-level items — the divider included.
-const GAP: f32 = 8.0;
+const GAP: f32 = 10.0;
 /// The divider's width.
 const DIVIDER: f32 = 1.0;
 /// Inline Undo · Redo · Zoom HUD width at the right end of the unified bottom capsule.
-const HUD_W: f32 = 118.0;
+const HUD_W: f32 = 132.0;
 
 /// `GLYPH`'s box centred in `r`.
 fn glyph_rect(r: Rect) -> Rect {
@@ -493,11 +493,11 @@ fn builder_toolbar(app: &mut FigApp, ui: &mut Ui) {
     }
 }
 
-/// Where a toolbar pill `width` wide sits: centred 14 px above the canvas's bottom edge.
+/// Where a toolbar pill `width` wide sits: centred 18 px above the canvas's bottom edge.
 /// (Never wider than the canvas less a margin: on a phone the main toolbar scrolls inside it.)
 pub(crate) fn pill_rect(canvas: Rect, width: f32) -> Rect {
     let width = width.min((canvas.width() - 16.0).max(0.0));
-    Rect::from_center_size(pos2(canvas.center().x, canvas.max.y - 14.0 - 24.0), vec2(width, 48.0))
+    Rect::from_center_size(pos2(canvas.center().x, canvas.max.y - 18.0 - 27.0), vec2(width, 54.0))
 }
 
 /// The floating pill (shadow, panel, border) `width` wide at the bottom centre of the canvas: the
@@ -511,7 +511,7 @@ fn pill(ui: &Ui, nav: &mut Nav, canvas: Rect, width: f32, t: &Tokens, reduce_mot
     a11y::area(nav, Region::Toolbar, rect);
     a11y::container_bounds(ui, rect);
     let painter = ui.painter();
-    crate::theme::paint_liquid_glass(painter, rect, 16, t, reduce_motion, true);
+    crate::theme::paint_liquid_glass(painter, rect, 18, t, reduce_motion, true);
     rect
 }
 

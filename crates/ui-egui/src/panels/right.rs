@@ -121,74 +121,80 @@ impl FigApp {
 pub fn right_panel(app: &mut FigApp, ui: &mut Ui) {
     let t = Tokens::get(ui.ctx());
     let edge = ui.max_rect();
-    app.ui.right_panel_rect = Some(edge);
-    let card = edge.shrink2(vec2(6.0, 8.0));
+    let avail_h = edge.height();
+    let top_pad = 10.0;
+    let card_h = (avail_h - 42.0).clamp(220.0, 804.0);
+    let card = Rect::from_min_max(pos2(edge.min.x + 4.0, edge.min.y + top_pad), pos2(edge.max.x - 4.0, edge.min.y + top_pad + card_h));
+    app.ui.right_panel_rect = Some(Rect::from_min_max(pos2(edge.min.x, card.min.y), pos2(edge.max.x, card.max.y)));
     if card.width() >= 40.0 && card.height() >= 40.0 {
         crate::theme::paint_liquid_glass(ui.painter(), card, 16, &t, app.reduce_motion(), false);
     }
-    let w = ui.available_width();
-    ui.add_space(8.0);
+    let body_rect = Rect::from_min_max(pos2(edge.min.x, card.min.y + 6.0), pos2(edge.max.x, card.max.y - 6.0));
+    ui.scope_builder(egui::UiBuilder::new().max_rect(body_rect), |ui| {
+        ui.set_clip_rect(card);
+        let w = ui.available_width();
 
-    // Two-tab segmented capsule: AI Studio | Properties (matches Image 1, zero duplicate bars).
-    let (tabs, _) = ui.allocate_exact_size(vec2(w, 42.0), Sense::hover());
-    let track = Rect::from_min_size(pos2(card.min.x + 10.0, tabs.center().y - 14.0), vec2((card.width() - 20.0).max(40.0), 28.0));
-    ui.painter().rect_filled(track, CornerRadius::same(14), t.field);
-    ui.painter().rect_stroke(track, CornerRadius::same(14), Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
+        // Two-tab segmented capsule: AI | Properties (balanced top spacing & padding).
+        let (tabs, _) = ui.allocate_exact_size(vec2(w, 40.0), Sense::hover());
+        let track = Rect::from_min_size(pos2(card.min.x + 10.0, tabs.center().y - 15.0), vec2((card.width() - 20.0).max(40.0), 30.0));
+        ui.painter().rect_filled(track, CornerRadius::same(15), t.field);
+        ui.painter().rect_stroke(track, CornerRadius::same(15), Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
 
-    let prop_target = if app.ui.property_tab == RightTab::Chat { RightTab::Design } else { app.ui.property_tab };
-    let segments = [(true, crate::chat::tab_label(), RightTab::Chat), (false, tr("Properties"), prop_target)];
-    let seg_w = ((track.width() - 4.0) / 2.0).max(20.0);
-    for (idx, (is_ai, label, target_tab)) in segments.into_iter().enumerate() {
-        let r = Rect::from_min_size(pos2(track.min.x + 2.0 + idx as f32 * seg_w, track.min.y + 2.0), vec2(seg_w, 24.0));
-        let active = if is_ai { app.ui.right_tab == RightTab::Chat } else { app.ui.right_tab != RightTab::Chat };
-        let resp = ui.interact(r, ui.scope_id().with(("rtoggle", idx)), Sense::click());
-        a11y::tab(&resp, label, active);
-        if active {
-            ui.painter().rect_filled(r, CornerRadius::same(12), t.accent);
-        } else if resp.hovered() {
-            ui.painter().rect_filled(r, CornerRadius::same(12), t.hover);
-        }
-        let col = if active {
-            t.accent_on
-        } else if resp.hovered() {
-            t.text
-        } else {
-            t.text_secondary
-        };
-        ui.painter().text(r.center(), Align2::CENTER_CENTER, label, semibold(11.5), col);
-        if resp.clicked() && !active {
-            crate::proto_panel::open_editor(ui.ctx(), None);
-            app.ui.right_tab = target_tab;
-            if is_ai {
-                app.ui.chat.focus_draft = true;
+        let prop_target = if app.ui.property_tab == RightTab::Chat { RightTab::Design } else { app.ui.property_tab };
+        let segments = [(true, crate::chat::tab_label(), RightTab::Chat), (false, tr("Properties"), prop_target)];
+        let seg_w = ((track.width() - 4.0) / 2.0).max(20.0);
+        for (idx, (is_ai, label, target_tab)) in segments.into_iter().enumerate() {
+            let r = Rect::from_min_size(pos2(track.min.x + 2.0 + idx as f32 * seg_w, track.min.y + 2.0), vec2(seg_w, 26.0));
+            let active = if is_ai { app.ui.right_tab == RightTab::Chat } else { app.ui.right_tab != RightTab::Chat };
+            let resp = ui.interact(r, ui.scope_id().with(("rtoggle", idx)), Sense::click());
+            a11y::tab(&resp, label, active);
+            if active {
+                ui.painter().rect_filled(r, CornerRadius::same(13), t.accent);
+            } else if resp.hovered() {
+                ui.painter().rect_filled(r, CornerRadius::same(13), t.hover);
+            }
+            let col = if active {
+                t.accent_on
+            } else if resp.hovered() {
+                t.text
+            } else {
+                t.text_secondary
+            };
+            ui.painter().text(r.center(), Align2::CENTER_CENTER, label, semibold(11.5), col);
+            if resp.clicked() && !active {
+                crate::proto_panel::open_editor(ui.ctx(), None);
+                app.ui.right_tab = target_tab;
+                if is_ai {
+                    app.ui.chat.focus_draft = true;
+                }
             }
         }
-    }
-    ui.painter().line_segment([pos2(card.min.x + 10.0, tabs.max.y), pos2(card.max.x - 10.0, tabs.max.y)], Stroke::new(1.0, t.border));
+        ui.painter().line_segment([pos2(card.min.x + 10.0, tabs.max.y), pos2(card.max.x - 10.0, tabs.max.y)], Stroke::new(1.0, t.border));
 
-    // The AI tab keeps the rest of the panel's height and scrolls inside its own transcript.
-    if app.ui.right_tab == RightTab::Chat && app.session.tool.tool != figcraft_engine::ToolId::Comment {
-        crate::chat::panel(app, ui);
-        return;
-    }
-    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-        ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
-        if app.session.tool.tool == figcraft_engine::ToolId::Comment {
-            crate::comments::panel(app, ui);
-            ui.add_space(80.0);
+        // The AI tab keeps the rest of the card's height and scrolls inside its own transcript.
+        if app.ui.right_tab == RightTab::Chat && app.session.tool.tool != figcraft_engine::ToolId::Comment {
+            crate::chat::panel(app, ui);
             return;
         }
-        match app.ui.right_tab {
-            // The Frame tool shows the frame presets.
-            RightTab::Design if app.session.tool.tool == figcraft_engine::ToolId::Frame => crate::frame_presets::panel(app, ui),
-            RightTab::Design => design(app, ui),
-            // The chat draws above, in the whole remaining height.
-            RightTab::Chat => {}
-            RightTab::Prototype => crate::proto_panel::prototype(app, ui),
-            RightTab::Inspect => inspect(app, ui),
-        }
-        ui.add_space(80.0);
-        a11y::scroll_focus(&mut app.ui.nav, ui);
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
+            if app.session.tool.tool == figcraft_engine::ToolId::Comment {
+                crate::comments::panel(app, ui);
+                ui.add_space(40.0);
+                return;
+            }
+            match app.ui.right_tab {
+                // The Frame tool shows the frame presets.
+                RightTab::Design if app.session.tool.tool == figcraft_engine::ToolId::Frame => crate::frame_presets::panel(app, ui),
+                RightTab::Design => design(app, ui),
+                // The chat draws above, in the whole remaining height.
+                RightTab::Chat => {}
+                RightTab::Prototype => crate::proto_panel::prototype(app, ui),
+                RightTab::Inspect => inspect(app, ui),
+            }
+            ui.add_space(40.0);
+            a11y::scroll_focus(&mut app.ui.nav, ui);
+        });
     });
 }
 

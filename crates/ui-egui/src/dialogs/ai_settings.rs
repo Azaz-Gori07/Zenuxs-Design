@@ -208,7 +208,6 @@ pub fn window(app: &mut FigApp, ctx: &egui::Context) {
     let t = Tokens::get(ctx);
     let mut editor = std::mem::take(&mut app.ui.ai_settings);
     let mut ran: Vec<(String, serde_json::Value)> = Vec::new();
-    let mut saved_skills = false;
 
     egui::Window::new(tr("AI & Agents"))
         .open(&mut open)
@@ -221,34 +220,7 @@ pub fn window(app: &mut FigApp, ctx: &egui::Context) {
         .collapsible(false)
         .show(ctx, |ui| {
             ui.set_width(ui.available_width().max(480.0));
-            drain_storage_job(app, &mut editor);
-            drain_account_job(app, &mut editor);
-            // The tabs row with horizontal scroll support.
-            egui::ScrollArea::horizontal().id_salt("ai_settings_tabs_scroll").auto_shrink([false, true]).show(ui, |ui| {
-                let min_w = 640.0f32.max(ui.available_width());
-                ui.set_width(min_w);
-                let tabs = Tab::all().iter().map(|t| t.label()).collect::<Vec<_>>();
-                if let Some(i) = widgets::segmented_text(ui, &tabs, editor.tab_index()) {
-                    editor.set_tab(Tab::all()[i]);
-                }
-            });
-            ui.add_space(8.0);
-
-            // Tab contents wrapped in vertical ScrollArea so users can scroll smoothly through all settings
-            egui::ScrollArea::vertical().id_salt("ai_settings_content_scroll").auto_shrink([false, true]).show(ui, |ui| match editor.tab {
-                Tab::General => general_tab(app, ui, &mut ran, &t),
-                Tab::Models => models_tab(app, ui, &mut editor, &mut ran, &t),
-                Tab::Media => media_tab(app, ui, &mut editor, &mut ran, &t),
-                Tab::Plugins => plugins_tab(app, ui, &t),
-                Tab::Storage => storage_tab(app, ui, &mut editor, &mut ran, &t),
-                Tab::Automation => automation_tab(app, ui, &mut editor, &mut ran, &t),
-                Tab::Account => account_tab(app, ui, &mut editor, &mut ran, &t),
-                Tab::Skills => {
-                    saved_skills = skills_tab(app, ui, &mut editor, &mut ran, &t);
-                }
-                Tab::Usage => usage_tab(app, ui, &t),
-                Tab::Diagnostics => diagnostics_tab(app, ui, &mut ran, &t),
-            });
+            settings_tabs_and_body(app, ui, &mut editor, &mut ran, &t, true);
         });
 
     app.ui.ai_settings = editor;
@@ -256,11 +228,64 @@ pub fn window(app: &mut FigApp, ctx: &egui::Context) {
     for (id, params) in ran {
         app.run(&id, params);
     }
-    if saved_skills {
-        // The drafts are the window's own; the settings were written as they were typed.
-    }
     if !open {
         app.ui.ai_settings.open = false;
+    }
+}
+
+/// Embedded AI Models, MCP Servers & Skills settings for the full-page Home Plugins & MCP section.
+pub(crate) fn embedded_page(app: &mut FigApp, ui: &mut Ui) {
+    let t = Tokens::get(ui.ctx());
+    let mut editor = std::mem::take(&mut app.ui.ai_settings);
+    // Default away from General to Models/MCP when opening inline if user is still on General.
+    if editor.tab == Tab::General {
+        editor.tab = Tab::Automation;
+    }
+    let mut ran: Vec<(String, serde_json::Value)> = Vec::new();
+    settings_tabs_and_body(app, ui, &mut editor, &mut ran, &t, false);
+    app.ui.ai_settings = editor;
+    for (id, params) in ran {
+        app.run(&id, params);
+    }
+}
+
+fn settings_tabs_and_body(
+    app: &mut FigApp,
+    ui: &mut Ui,
+    editor: &mut Editor,
+    ran: &mut Vec<(String, serde_json::Value)>,
+    t: &Tokens,
+    inner_scroll: bool,
+) {
+    drain_storage_job(app, editor);
+    drain_account_job(app, editor);
+    egui::ScrollArea::horizontal().id_salt(("ai_settings_tabs_scroll", inner_scroll)).auto_shrink([false, true]).show(ui, |ui| {
+        let min_w = 640.0f32.max(ui.available_width());
+        ui.set_width(min_w);
+        let tabs = Tab::all().iter().map(|t| t.label()).collect::<Vec<_>>();
+        if let Some(i) = widgets::segmented_text(ui, &tabs, editor.tab_index()) {
+            editor.set_tab(Tab::all()[i]);
+        }
+    });
+    ui.add_space(10.0);
+    let mut draw_tab = |ui: &mut Ui| match editor.tab {
+        Tab::General => general_tab(app, ui, ran, t),
+        Tab::Models => models_tab(app, ui, editor, ran, t),
+        Tab::Media => media_tab(app, ui, editor, ran, t),
+        Tab::Plugins => plugins_tab(app, ui, t),
+        Tab::Storage => storage_tab(app, ui, editor, ran, t),
+        Tab::Automation => automation_tab(app, ui, editor, ran, t),
+        Tab::Account => account_tab(app, ui, editor, ran, t),
+        Tab::Skills => {
+            let _ = skills_tab(app, ui, editor, ran, t);
+        }
+        Tab::Usage => usage_tab(app, ui, t),
+        Tab::Diagnostics => diagnostics_tab(app, ui, ran, t),
+    };
+    if inner_scroll {
+        egui::ScrollArea::vertical().id_salt("ai_settings_content_scroll").auto_shrink([false, true]).show(ui, draw_tab);
+    } else {
+        draw_tab(ui);
     }
 }
 

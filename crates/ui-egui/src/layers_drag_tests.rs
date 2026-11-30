@@ -175,7 +175,7 @@ fn dropping_layers_on_another_page_moves_them_there() {
     u.frame(vec![]);
     // Find Page 2's row in the Pages list: the click that switches to it.
     let mut at = None;
-    for y in (150..400).step_by(4) {
+    for y in (184..440).step_by(4) {
         let p = Pos2::new(150.0, y as f32);
         u.button(p, true);
         u.button(p, false);

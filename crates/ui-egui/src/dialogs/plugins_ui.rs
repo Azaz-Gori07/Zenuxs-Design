@@ -287,18 +287,46 @@ fn manage_window(app: &mut FigApp, ctx: &Context) {
     let t = Tokens::get(ctx);
     let mut open = true;
     let mut asked = None;
-    let mut tab = app.ui.plugins_manage.tab;
     window(tr("Plugins"), ctx).id(Id::unique("Plugins")).open(&mut open).show(ctx, |ui| {
         ui.set_width(MANAGE_W);
-        tab_strip(ui, &t, &PluginsTab::ALL, PluginsTab::label, &mut tab);
-        ui.add_space(12.0);
-        asked = match tab {
-            PluginsTab::Installed => installed_tab(app, ui, &t),
-            PluginsTab::Browse => browse_tab(app, ui, &t),
-        };
+        asked = manage_body(app, ui, &t);
     });
-    app.ui.plugins_manage.tab = tab;
     app.ui.plugins_window = open;
+    dispatch_manage(app, ctx, asked);
+    if !open {
+        // Closing the window stops waiting for its server.
+        app.cancel_background(LIST);
+        app.cancel_background(INSTALL);
+        app.ui.plugins_manage.confirm = None;
+    }
+    if app.ui.plugins_manage.confirm.is_some() {
+        confirm_window(app, ctx, &t);
+    }
+}
+
+/// Embedded WASM Plugins manager rendered inline inside Home's full-page Plugins & MCP section.
+pub(crate) fn embedded_plugins(app: &mut FigApp, ui: &mut Ui, t: &Tokens) {
+    let asked = manage_body(app, ui, t);
+    let ctx = ui.ctx().clone();
+    dispatch_manage(app, &ctx, asked);
+    if app.ui.plugins_manage.confirm.is_some() {
+        confirm_window(app, &ctx, t);
+    }
+}
+
+fn manage_body(app: &mut FigApp, ui: &mut Ui, t: &Tokens) -> Option<Manage> {
+    let mut tab = app.ui.plugins_manage.tab;
+    tab_strip(ui, t, &PluginsTab::ALL, PluginsTab::label, &mut tab);
+    ui.add_space(12.0);
+    let asked = match tab {
+        PluginsTab::Installed => installed_tab(app, ui, t),
+        PluginsTab::Browse => browse_tab(app, ui, t),
+    };
+    app.ui.plugins_manage.tab = tab;
+    asked
+}
+
+fn dispatch_manage(app: &mut FigApp, ctx: &Context, asked: Option<Manage>) {
     match asked {
         Some(Manage::Remove(id)) => {
             app.run("plugin.remove", json!({"id": id}));
@@ -312,15 +340,6 @@ fn manage_window(app: &mut FigApp, ctx: &Context) {
         Some(Manage::Confirm(id)) => app.ui.plugins_manage.confirm = Some(id),
         Some(Manage::StopBrowsing) => app.cancel_background(LIST),
         None => {}
-    }
-    if !open {
-        // Closing the window stops waiting for its server.
-        app.cancel_background(LIST);
-        app.cancel_background(INSTALL);
-        app.ui.plugins_manage.confirm = None;
-    }
-    if app.ui.plugins_manage.confirm.is_some() {
-        confirm_window(app, ctx, &t);
     }
 }
 

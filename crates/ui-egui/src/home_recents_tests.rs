@@ -54,7 +54,7 @@ fn relative_times_at_each_boundary() {
 #[test]
 fn columns_follow_the_width() {
     for (width, columns) in
-        [(100.0, 1), (259.0, 1), (300.0, 1), (551.0, 1), (552.0, 2), (700.0, 2), (850.0, 3), (1120.0, 3), (1600.0, 5), (3000.0, 8)]
+        [(100.0, 1), (219.0, 1), (300.0, 1), (459.0, 1), (460.0, 2), (699.0, 2), (700.0, 3), (800.0, 3), (1120.0, 4), (1600.0, 6), (3000.0, 11)]
     {
         let (n, card) = grid_columns(width);
         assert_eq!(n, columns, "{width}");
@@ -67,9 +67,9 @@ fn columns_follow_the_width() {
     // Nonsense widths still give one column.
     assert_eq!(grid_columns(f32::NAN).0, 1);
     assert_eq!(grid_columns(-5.0).0, 1);
-    // A card's picture is 16:9 over a 58-point footer.
-    let (picture, card) = crate::home_recents::card_heights(352.0);
-    assert_eq!((picture, card), (198.0, 256.0));
+    // A card's picture is 16:9 over a 52-point footer.
+    let (picture, card) = crate::home_recents::card_heights(256.0);
+    assert_eq!((picture, card), (144.0, 196.0));
 }
 
 fn shown(path: &str, modified: Option<u64>, created: Option<u64>) -> Shown {
@@ -355,7 +355,7 @@ fn tab_reaches_the_cards_named_for_screen_readers_arrows_move_and_enter_opens() 
     }
     assert!(reached, "Tab never reached the first card");
     assert_eq!(file(&recents(&u), "art")["selected"], true, "the card with the keyboard is selected");
-    // Right: the next card; Down: the one below (three columns); Left and Up back.
+    // Right: the next card; Down: the one below (four columns); Left and Up back.
     press(&mut u, Key::ArrowRight);
     u.frame(vec![]);
     assert!(crate::a11y::focused_name(&u.ctx).starts_with("icon, "), "{}", crate::a11y::focused_name(&u.ctx));
@@ -363,16 +363,20 @@ fn tab_reaches_the_cards_named_for_screen_readers_arrows_move_and_enter_opens() 
     assert_eq!(file(&recents(&u), "art")["selected"], false);
     press(&mut u, Key::ArrowRight);
     press(&mut u, Key::ArrowRight);
+    press(&mut u, Key::ArrowRight);
     u.frame(vec![]);
-    assert!(crate::a11y::focused_name(&u.ctx).starts_with("empty, "), "Right wraps to the next row");
+    assert!(crate::a11y::focused_name(&u.ctx).starts_with("gone, "), "Right wraps to the next row");
     press(&mut u, Key::ArrowUp);
     u.frame(vec![]);
     assert!(crate::a11y::focused_name(&u.ctx).starts_with("art, "));
     press(&mut u, Key::ArrowDown);
     press(&mut u, Key::ArrowLeft);
     u.frame(vec![]);
-    assert!(crate::a11y::focused_name(&u.ctx).starts_with("pic, "), "{}", crate::a11y::focused_name(&u.ctx));
+    assert!(crate::a11y::focused_name(&u.ctx).starts_with("empty, "), "{}", crate::a11y::focused_name(&u.ctx));
     assert!(u.app.ui.home, "nothing opened yet");
+    press(&mut u, Key::ArrowLeft);
+    u.frame(vec![]);
+    assert!(crate::a11y::focused_name(&u.ctx).starts_with("pic, "), "{}", crate::a11y::focused_name(&u.ctx));
     press(&mut u, Key::Enter);
     u.frame(vec![]);
     assert!(!u.app.ui.home);
