@@ -62,10 +62,10 @@ pub(super) fn palette(app: &mut FigApp, ctx: &egui::Context) {
     egui::Area::new(Id::unique("palette")).fixed_pos(area.min).order(egui::Order::Foreground).show(ctx, |ui| {
         egui::Frame::NONE
             .fill(t.panel)
-            .corner_radius(CornerRadius::same(13))
-            .stroke(Stroke::new(1.0, t.border))
-            .shadow(egui::Shadow { offset: [0, 8], blur: 32, spread: 0, color: t.shadow })
-            .inner_margin(egui::Margin::same(8))
+            .corner_radius(CornerRadius::same(16))
+            .stroke(Stroke::new(1.0, t.border_strong))
+            .shadow(egui::Shadow { offset: [0, 10], blur: 36, spread: 0, color: t.shadow })
+            .inner_margin(egui::Margin::same(10))
             .show(ui, |ui| {
                 // Same outer width as the toolbar pill, and a fixed height: switching tabs
                 // never resizes the panel.

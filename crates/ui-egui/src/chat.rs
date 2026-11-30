@@ -2984,8 +2984,8 @@ fn slash_command_autocomplete(app: &mut FigApp, ui: &mut Ui, t: &Tokens, compose
         egui::Frame::popup(ui.style())
             .fill(t.panel)
             .stroke(Stroke::new(1.0, t.border_strong))
-            .corner_radius(CornerRadius::same(8))
-            .shadow(egui::Shadow { offset: [0, 4], blur: 16, spread: 0, color: t.shadow })
+            .corner_radius(CornerRadius::same(14))
+            .shadow(egui::Shadow { offset: [0, 8], blur: 24, spread: 0, color: t.shadow })
             .show(ui, |ui| {
                 ui.set_width(popup_w - 16.0);
                 ui.add_space(2.0);
@@ -3034,9 +3034,9 @@ fn slash_command_autocomplete(app: &mut FigApp, ui: &mut Ui, t: &Tokens, compose
 /// the person is typing in it.
 fn paint_composer_field(ui: &Ui, t: &Tokens, rect: Rect) {
     let focused = ui.memory(|m| m.has_focus(draft_id()));
-    ui.painter().rect_filled(rect, CornerRadius::same(9), t.field);
-    let stroke = if focused { Stroke::new(1.0, t.accent) } else { Stroke::new(1.0, t.border_strong) };
-    ui.painter().rect_stroke(rect, CornerRadius::same(9), stroke, egui::StrokeKind::Inside);
+    ui.painter().rect_filled(rect, CornerRadius::same(12), t.field);
+    let stroke = if focused { Stroke::new(1.2, t.accent) } else { Stroke::new(1.0, t.border_strong) };
+    ui.painter().rect_stroke(rect, CornerRadius::same(12), stroke, egui::StrokeKind::Inside);
 }
 
 /// The row under the composer field: what goes with the message, which model answers, and Send.
@@ -3206,8 +3206,17 @@ fn composer_bar(app: &mut FigApp, ui: &mut Ui, t: &Tokens, width: f32, busy: boo
     } else {
         t.accent
     };
-    ui.painter().rect_filled(send_r, CornerRadius::same(6), bg);
-    let ink = if !can && !busy { t.text_tertiary } else { t.accent_on };
+    ui.painter().rect_filled(send_r, CornerRadius::same(13), bg);
+    if busy {
+        ui.painter().rect_stroke(send_r, CornerRadius::same(13), Stroke::new(1.0, t.border_strong), egui::StrokeKind::Inside);
+    }
+    let ink = if busy {
+        t.text
+    } else if !can {
+        t.text_tertiary
+    } else {
+        t.accent_on
+    };
     let glyph = Rect::from_center_size(pos2(send_r.min.x + 15.0, send_r.center().y), Vec2::splat(13.0));
     icons::paint(ui.painter(), glyph, if busy { Icon::Stop } else { Icon::Send }, ink);
     ui.painter().text(

@@ -64,14 +64,14 @@ pub struct Tokens {
     pub chat_tool: Color32,
 }
 
-/// sycnUI's primary brand color (#bfbcfc, RGB 191, 188, 252).
-pub const BRAND: Color32 = Color32::from_rgb(0xBF, 0xBC, 0xFC);
-/// sycnUI's secondary accent color (#d1cfff, RGB 209, 207, 255).
-pub const ACCENT: Color32 = Color32::from_rgb(0xD1, 0xCF, 0xFF);
-/// Ink on the bright brand surface (dark indigo/violet for high contrast on lavender).
-pub const ACCENT_ON: Color32 = Color32::from_rgb(0x1F, 0x1C, 0x38);
+/// sycnUI's neutral deeper accent mark (high-contrast silver-graphite on light surfaces).
+pub const BRAND: Color32 = Color32::from_rgb(0x52, 0x52, 0x5B);
+/// sycnUI's bright monochrome primary accent (crisp off-white on dark matte carbon).
+pub const ACCENT: Color32 = Color32::from_rgb(0xF4, 0xF4, 0xF5);
+/// Ink on the bright monochrome accent surface (deep matte carbon).
+pub const ACCENT_ON: Color32 = Color32::from_rgb(0x0D, 0x0D, 0x0F);
 /// Dark contrast-safe accent for text under white.
-pub const ACCENT_DARK: Color32 = Color32::from_rgb(0x56, 0x4D, 0xA8);
+pub const ACCENT_DARK: Color32 = Color32::from_rgb(0x27, 0x27, 0x2A);
 /// Id of the canvas overlays' accent for this frame ([`set_canvas_page`]).
 const CANVAS_ACCENT: &str = "sycnui-canvas-accent";
 
@@ -111,82 +111,72 @@ impl Tokens {
     pub fn light() -> Self {
         Self {
             dark: false,
-            bg: Color32::from_rgb(0xFF, 0xFF, 0xFF),
+            bg: Color32::from_rgb(0xFB, 0xFB, 0xFC),
             panel: Color32::from_rgb(0xFF, 0xFF, 0xFF),
-            canvas: Color32::from_rgb(0xF5, 0xF5, 0xF5),
-            border: Color32::from_rgb(0xE6, 0xE6, 0xE6),
-            border_strong: Color32::from_rgb(0xD9, 0xD9, 0xD9),
-            text: Color32::from_rgb(0x1E, 0x1E, 0x1E),
-            // 4.7:1 on fields and hovered rows (#F5F5F5), 4.6:1 on selected rows: WCAG AA.
-            text_secondary: Color32::from_rgb(0x6E, 0x6E, 0x6E),
-            // Dim text: 3.2:1 on the selected component row (#F1E9FF, the tightest of the
-            // rows it lands on; #8A8A8A was 2.93:1 there), still dimmer than secondary text.
-            text_tertiary: Color32::from_rgb(0x84, 0x84, 0x84),
-            icon: Color32::from_rgb(0x1E, 0x1E, 0x1E),
-            icon_secondary: Color32::from_rgb(0x75, 0x75, 0x75),
-            hover: Color32::from_rgb(0xF5, 0xF5, 0xF5),
-            pressed: Color32::from_rgb(0xE6, 0xE6, 0xE6),
-            field: Color32::from_rgb(0xF5, 0xF5, 0xF5),
-            field_hover_border: Color32::from_rgb(0xE6, 0xE6, 0xE6),
-            accent: BRAND,
-            accent_hover: ACCENT,
-            accent_on: ACCENT_ON,
-            // Darker violet keeps links and labels legible on white and selected rows.
-            accent_text: ACCENT_DARK,
-            selected_row: Color32::from_rgb(0xF0, 0xEE, 0xFF),
-            selected_row_child: Color32::from_rgb(0xF8, 0xF7, 0xFF),
-            // A shade darker than the canvas purple: 5.5:1 on white, 4.7:1 on the selected
-            // component row and 5.0:1 on a hovered row (the canvas purple reaches 3.8:1 and 4.1:1).
+            canvas: Color32::from_rgb(0xF3, 0xF3, 0xF5),
+            border: Color32::from_rgb(0xE4, 0xE4, 0xE7),
+            border_strong: Color32::from_rgb(0xD4, 0xD4, 0xD8),
+            text: Color32::from_rgb(0x11, 0x11, 0x13),
+            text_secondary: Color32::from_rgb(0x52, 0x52, 0x5B),
+            text_tertiary: Color32::from_rgb(0x71, 0x71, 0x7A),
+            icon: Color32::from_rgb(0x18, 0x18, 0x1B),
+            icon_secondary: Color32::from_rgb(0x71, 0x71, 0x7A),
+            hover: Color32::from_rgb(0xF4, 0xF4, 0xF6),
+            pressed: Color32::from_rgb(0xE8, 0xE8, 0xEC),
+            field: Color32::from_rgb(0xF4, 0xF4, 0xF6),
+            field_hover_border: Color32::from_rgb(0xD4, 0xD4, 0xD8),
+            accent: Color32::from_rgb(0x18, 0x18, 0x1B),
+            accent_hover: Color32::from_rgb(0x27, 0x27, 0x2A),
+            accent_on: Color32::WHITE,
+            accent_text: Color32::from_rgb(0x18, 0x18, 0x1B),
+            selected_row: Color32::from_rgb(0xED, 0xED, 0xF0),
+            selected_row_child: Color32::from_rgb(0xF5, 0xF5, 0xF7),
             component: Color32::from_rgb(0x86, 0x38, 0xF0),
             component_row: Color32::from_rgb(0xF1, 0xE9, 0xFF),
             component_row_child: Color32::from_rgb(0xF8, 0xF4, 0xFF),
-            danger: Color32::from_rgb(0xF2, 0x48, 0x22),
+            danger: Color32::from_rgb(0xE5, 0x48, 0x4D),
             success: DEV_READY,
-            warning: Color32::from_rgb(0xFF, 0xCD, 0x29),
-            guide: Color32::from_rgb(0xF2, 0x48, 0x22),
-            tab_bar: Color32::from_rgb(0xE8, 0xE8, 0xE8),
+            warning: Color32::from_rgb(0xF5, 0x9E, 0x0B),
+            guide: Color32::from_rgb(0xE5, 0x48, 0x4D),
+            tab_bar: Color32::from_rgb(0xEC, 0xEC, 0xEF),
             tab_active: Color32::from_rgb(0xFF, 0xFF, 0xFF),
-            shadow: Color32::from_black_alpha(40),
-            menu: Color32::from_rgb(0x1E, 0x1E, 0x1E),
-            menu_text: Color32::from_rgb(0xFF, 0xFF, 0xFF),
-            menu_hover: Color32::from_rgb(0x3E, 0x38, 0x6E),
-            menu_dim: Color32::from_rgb(0x9A, 0x9A, 0x9A),
-            focus: ACCENT_DARK,
-            // A message from the person is the brand primary with the ink that reads on it;
-            // the model's answer is a quiet card, so a long answer is text, not a chat bubble.
-            chat_user: BRAND,
-            chat_user_text: ACCENT_ON,
-            chat_ai: Color32::from_rgb(0xF0, 0xF0, 0xF0),
-            chat_ai_text: Color32::from_rgb(0x1E, 0x1E, 0x1E),
-            chat_tool: Color32::from_rgb(0xF7, 0xF7, 0xF7),
+            shadow: Color32::from_black_alpha(36),
+            menu: Color32::from_rgb(0x18, 0x18, 0x1B),
+            menu_text: Color32::from_rgb(0xF4, 0xF4, 0xF5),
+            menu_hover: Color32::from_rgb(0x27, 0x27, 0x2C),
+            menu_dim: Color32::from_rgb(0x98, 0x98, 0xA0),
+            focus: Color32::from_rgb(0x18, 0x18, 0x1B),
+            chat_user: Color32::from_rgb(0x18, 0x18, 0x1B),
+            chat_user_text: Color32::WHITE,
+            chat_ai: Color32::from_rgb(0xF4, 0xF4, 0xF6),
+            chat_ai_text: Color32::from_rgb(0x11, 0x11, 0x13),
+            chat_tool: Color32::from_rgb(0xEF, 0xEF, 0xF2),
         }
     }
 
     pub fn dark() -> Self {
         Self {
             dark: true,
-            bg: Color32::from_rgb(0x2C, 0x2C, 0x2C),
-            panel: Color32::from_rgb(0x2C, 0x2C, 0x2C),
-            canvas: Color32::from_rgb(0x1E, 0x1E, 0x1E),
-            border: Color32::from_rgb(0x44, 0x44, 0x44),
-            border_strong: Color32::from_rgb(0x55, 0x55, 0x55),
-            text: Color32::from_rgb(0xFF, 0xFF, 0xFF),
-            text_secondary: Color32::from_rgb(0xB3, 0xB3, 0xB3),
-            text_tertiary: Color32::from_rgb(0x88, 0x88, 0x88),
-            icon: Color32::from_rgb(0xF5, 0xF5, 0xF5),
-            icon_secondary: Color32::from_rgb(0xB3, 0xB3, 0xB3),
-            hover: Color32::from_rgb(0x38, 0x38, 0x38),
-            pressed: Color32::from_rgb(0x44, 0x44, 0x44),
-            field: Color32::from_rgb(0x38, 0x38, 0x38),
-            field_hover_border: Color32::from_rgb(0x4D, 0x4D, 0x4D),
-            accent: BRAND,
-            accent_hover: ACCENT,
+            bg: Color32::from_rgb(0x11, 0x11, 0x13),
+            panel: Color32::from_rgb(0x16, 0x16, 0x18),
+            canvas: Color32::from_rgb(0x0D, 0x0D, 0x0F),
+            border: Color32::from_rgb(0x26, 0x26, 0x2A),
+            border_strong: Color32::from_rgb(0x38, 0x38, 0x3E),
+            text: Color32::from_rgb(0xF4, 0xF4, 0xF5),
+            text_secondary: Color32::from_rgb(0xB4, 0xB4, 0xBC),
+            text_tertiary: Color32::from_rgb(0x88, 0x88, 0x92),
+            icon: Color32::from_rgb(0xF4, 0xF4, 0xF5),
+            icon_secondary: Color32::from_rgb(0xA1, 0xA1, 0xAA),
+            hover: Color32::from_rgb(0x22, 0x22, 0x26),
+            pressed: Color32::from_rgb(0x2C, 0x2C, 0x32),
+            field: Color32::from_rgb(0x1D, 0x1D, 0x21),
+            field_hover_border: Color32::from_rgb(0x3C, 0x3C, 0x44),
+            accent: ACCENT,
+            accent_hover: Color32::WHITE,
             accent_on: ACCENT_ON,
             accent_text: ACCENT,
-            selected_row: Color32::from_rgb(0x38, 0x33, 0x56),
-            selected_row_child: Color32::from_rgb(0x2E, 0x2A, 0x47),
-            // 5.4:1 on the panel, 4.6:1 on the selected component row, 4.5:1 on a hovered row
-            // (the canvas purple reaches 3.1:1 and 2.7:1, #1903).
+            selected_row: Color32::from_rgb(0x25, 0x25, 0x2A),
+            selected_row_child: Color32::from_rgb(0x1D, 0x1D, 0x22),
             component: Color32::from_rgb(0xD2, 0x7C, 0xFF),
             component_row: Color32::from_rgb(0x3E, 0x30, 0x52),
             component_row_child: Color32::from_rgb(0x36, 0x2B, 0x47),
@@ -194,19 +184,19 @@ impl Tokens {
             success: DEV_READY,
             warning: Color32::from_rgb(0xFF, 0xCD, 0x29),
             guide: Color32::from_rgb(0xF2, 0x48, 0x22),
-            tab_bar: Color32::from_rgb(0x1E, 0x1E, 0x1E),
-            tab_active: Color32::from_rgb(0x2C, 0x2C, 0x2C),
-            shadow: Color32::from_black_alpha(90),
-            menu: Color32::from_rgb(0x1E, 0x1E, 0x1E),
-            menu_text: Color32::from_rgb(0xFF, 0xFF, 0xFF),
-            menu_hover: Color32::from_rgb(0x3E, 0x38, 0x6E),
-            menu_dim: Color32::from_rgb(0x9A, 0x9A, 0x9A),
-            focus: BRAND,
-            chat_user: Color32::from_rgb(0x42, 0x3D, 0x6E),
-            chat_user_text: Color32::from_rgb(0xF2, 0xF2, 0xF2),
-            chat_ai: Color32::from_rgb(0x36, 0x36, 0x36),
-            chat_ai_text: Color32::from_rgb(0xFF, 0xFF, 0xFF),
-            chat_tool: Color32::from_rgb(0x33, 0x33, 0x33),
+            tab_bar: Color32::from_rgb(0x0E, 0x0E, 0x10),
+            tab_active: Color32::from_rgb(0x1A, 0x1A, 0x1E),
+            shadow: Color32::from_black_alpha(110),
+            menu: Color32::from_rgb(0x16, 0x16, 0x19),
+            menu_text: Color32::from_rgb(0xF4, 0xF4, 0xF5),
+            menu_hover: Color32::from_rgb(0x25, 0x25, 0x2B),
+            menu_dim: Color32::from_rgb(0x94, 0x94, 0x9E),
+            focus: ACCENT,
+            chat_user: Color32::from_rgb(0x26, 0x26, 0x2B),
+            chat_user_text: Color32::from_rgb(0xF4, 0xF4, 0xF5),
+            chat_ai: Color32::from_rgb(0x19, 0x19, 0x1D),
+            chat_ai_text: Color32::from_rgb(0xF4, 0xF4, 0xF5),
+            chat_tool: Color32::from_rgb(0x1E, 0x1E, 0x23),
         }
     }
 
@@ -215,13 +205,62 @@ impl Tokens {
     }
 }
 
+/// Paint a Liquid Glass floating functional surface (subtle ambient shadow, frosted translucent
+/// fill with opaque fallback when `reduce_motion` is on, specular top sheen, and hairline rim).
+pub fn paint_liquid_glass(painter: &egui::Painter, rect: egui::Rect, radius: u8, t: &Tokens, reduce_motion: bool, prominent: bool) {
+    let r = f32::from(radius);
+    let shadows = if t.dark { [(7.0, 8u8), (3.5, 16), (1.0, 26)] } else { [(6.0, 5u8), (3.0, 10), (1.0, 16)] };
+    for (expand, alpha) in shadows {
+        painter.rect_filled(
+            rect.expand(expand).translate(egui::vec2(0.0, expand * 0.45)),
+            egui::CornerRadius::same((r + expand).min(255.0) as u8),
+            Color32::from_black_alpha(alpha),
+        );
+    }
+
+    let fill = if reduce_motion {
+        t.panel
+    } else if t.dark {
+        Color32::from_rgba_unmultiplied(t.panel.r(), t.panel.g(), t.panel.b(), if prominent { 232 } else { 212 })
+    } else {
+        Color32::from_rgba_unmultiplied(t.panel.r(), t.panel.g(), t.panel.b(), if prominent { 242 } else { 224 })
+    };
+    painter.rect_filled(rect, egui::CornerRadius::same(radius), fill);
+
+    // Upper frost sheen (functional specular hint)
+    if !reduce_motion && rect.height() >= 18.0 {
+        let sheen_h = (rect.height() * 0.36).clamp(8.0, 20.0);
+        let sheen = egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), sheen_h));
+        let top_col = if t.dark { Color32::from_white_alpha(9) } else { Color32::from_white_alpha(64) };
+        painter.rect_filled(sheen, egui::CornerRadius { nw: radius, ne: radius, sw: 0, se: 0 }, top_col);
+    }
+
+    let rim =
+        if t.dark { Color32::from_white_alpha(if prominent { 36 } else { 28 }) } else { Color32::from_black_alpha(if prominent { 28 } else { 20 }) };
+    painter.rect_stroke(rect, egui::CornerRadius::same(radius), Stroke::new(1.0, rim), egui::StrokeKind::Inside);
+
+    if rect.width() > r * 2.0 + 4.0 {
+        let spec = if t.dark { Color32::from_white_alpha(44) } else { Color32::from_white_alpha(200) };
+        painter.line_segment([egui::pos2(rect.min.x + r, rect.min.y + 0.75), egui::pos2(rect.max.x - r, rect.min.y + 0.75)], Stroke::new(1.0, spec));
+    }
+}
+
+/// Crisp ease-out boolean progress (`0.0..=1.0`), instant when `reduce_motion` is active.
+pub fn ease_out_flag(ctx: &Context, id: egui::Id, on: bool, reduce_motion: bool) -> f32 {
+    if reduce_motion {
+        return if on { 1.0 } else { 0.0 };
+    }
+    let lin = ctx.animate_bool_with_time(id, on, ANIMATION_TIME);
+    1.0 - (1.0 - lin).powi(3)
+}
+
 /// Stable id for temporary theme tokens.
 fn tokens_id() -> egui::Id {
     egui::Id::unique("figcraft_tokens")
 }
 
-/// egui's default for how long hover fades and openings animate.
-const ANIMATION_TIME: f32 = 0.2;
+/// Fast crisp ease-out timing for UI transitions (~140 ms).
+const ANIMATION_TIME: f32 = 0.14;
 
 /// The scrollbar every scroll region uses: a thin floating thumb that is visible without being
 /// hovered, so a panel that scrolls reads as scrollable rather than as content that ends at the

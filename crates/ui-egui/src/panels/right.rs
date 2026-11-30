@@ -132,10 +132,10 @@ pub fn right_panel(app: &mut FigApp, ui: &mut Ui) {
     let (top, _) = ui.allocate_exact_size(vec2(w, 48.0), Sense::hover());
     // As wide as its label needs (longer in some languages).
     let label = ui.painter().layout_no_wrap(tr("Share").to_string(), semibold(11.5), t.accent_on);
-    let sw = (label.size().x + 24.0).max(56.0);
+    let sw = (label.size().x + 26.0).max(60.0);
     let share = Rect::from_min_size(pos2(top.max.x - 14.0 - sw, top.center().y - 16.0), vec2(sw, 32.0));
     let sresp = ui.interact(share, ui.scope_id().with("share"), Sense::click()).tip(tr("Share: live session, export"));
-    ui.painter().rect_filled(share, CornerRadius::same(6), if sresp.hovered() { t.accent_hover } else { t.accent });
+    ui.painter().rect_filled(share, CornerRadius::same(16), if sresp.hovered() { t.accent_hover } else { t.accent });
     ui.painter().galley(share.center() - label.size() / 2.0, label, t.accent_on);
     crate::live::share_popover(app, &sresp);
     // Play presents; its chevron opens the play menu (present, or preview in a pane).
@@ -178,7 +178,8 @@ pub fn right_panel(app: &mut FigApp, ui: &mut Ui) {
         let active = app.ui.right_tab == tab;
         a11y::tab(&resp, label, active);
         if active {
-            ui.painter().rect_filled(r, CornerRadius::same(5), t.hover);
+            ui.painter().rect_filled(r, CornerRadius::same(8), t.selected_row);
+            ui.painter().rect_stroke(r, CornerRadius::same(8), Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
         }
         ui.painter().galley(pos2(r.min.x + 8.0, r.center().y - galley.size().y / 2.0), galley, if active { t.text } else { t.text_secondary });
         if resp.clicked() {
@@ -201,7 +202,38 @@ pub fn right_panel(app: &mut FigApp, ui: &mut Ui) {
     }
     ui.painter().text(pos2(zr.min.x + 6.0, zr.center().y), Align2::LEFT_CENTER, format!("{}%", (zoom * 100.0).round()), regular(11.0), t.text);
     icons::paint(ui.painter(), Rect::from_center_size(pos2(zr.max.x - 9.0, zr.center().y), vec2(10.0, 10.0)), Icon::Chevron, t.icon_secondary);
-    menu_popup(&zresp).width(200.0).show(|ui| {
+    show_zoom_menu(app, &zresp);
+    ui.painter().line_segment([tabs.left_bottom(), tabs.right_bottom()], Stroke::new(1.0, t.border));
+    // The AI tab keeps the rest of the panel's height and scrolls inside its own transcript: an
+    // outer scroll area here would stack two scrollbars on one panel and push the composer off it.
+    if app.ui.right_tab == RightTab::Chat && app.session.tool.tool != figcraft_engine::ToolId::Comment {
+        crate::chat::panel(app, ui);
+        return;
+    }
+    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
+        if app.session.tool.tool == figcraft_engine::ToolId::Comment {
+            crate::comments::panel(app, ui);
+            ui.add_space(80.0);
+            return;
+        }
+        match app.ui.right_tab {
+            // The Frame tool shows the frame presets.
+            RightTab::Design if app.session.tool.tool == figcraft_engine::ToolId::Frame => crate::frame_presets::panel(app, ui),
+            RightTab::Design => design(app, ui),
+            // The chat draws above, in the whole remaining height.
+            RightTab::Chat => {}
+            RightTab::Prototype => crate::proto_panel::prototype(app, ui),
+            RightTab::Inspect => inspect(app, ui),
+        }
+        ui.add_space(80.0);
+        a11y::scroll_focus(&mut app.ui.nav, ui);
+    });
+}
+
+/// Shared zoom & canvas-grid menu popup for the inspector header and bottom-right HUD capsule.
+pub(crate) fn show_zoom_menu(app: &mut FigApp, zresp: &egui::Response) {
+    menu_popup(zresp).width(204.0).show(|ui| {
         for (label, cmd) in [
             (tr("Zoom in"), "view.zoomIn"),
             (tr("Zoom out"), "view.zoomOut"),
@@ -238,32 +270,6 @@ pub fn right_panel(app: &mut FigApp, ui: &mut Ui) {
                 ui.close();
             }
         }
-    });
-    ui.painter().line_segment([tabs.left_bottom(), tabs.right_bottom()], Stroke::new(1.0, t.border));
-    // The AI tab keeps the rest of the panel's height and scrolls inside its own transcript: an
-    // outer scroll area here would stack two scrollbars on one panel and push the composer off it.
-    if app.ui.right_tab == RightTab::Chat && app.session.tool.tool != figcraft_engine::ToolId::Comment {
-        crate::chat::panel(app, ui);
-        return;
-    }
-    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-        ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
-        if app.session.tool.tool == figcraft_engine::ToolId::Comment {
-            crate::comments::panel(app, ui);
-            ui.add_space(80.0);
-            return;
-        }
-        match app.ui.right_tab {
-            // The Frame tool shows the frame presets.
-            RightTab::Design if app.session.tool.tool == figcraft_engine::ToolId::Frame => crate::frame_presets::panel(app, ui),
-            RightTab::Design => design(app, ui),
-            // The chat draws above, in the whole remaining height.
-            RightTab::Chat => {}
-            RightTab::Prototype => crate::proto_panel::prototype(app, ui),
-            RightTab::Inspect => inspect(app, ui),
-        }
-        ui.add_space(80.0);
-        a11y::scroll_focus(&mut app.ui.nav, ui);
     });
 }
 

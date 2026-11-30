@@ -116,9 +116,10 @@ pub fn rail(app: &mut FigApp, ui: &mut Ui) {
             a11y::tab(&resp, label, active);
         }
         if active {
-            ui.painter().rect_filled(ir, CornerRadius::same(6), t.selected_row);
+            ui.painter().rect_filled(ir, CornerRadius::same(8), t.selected_row);
+            ui.painter().rect_stroke(ir, CornerRadius::same(8), Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
         } else if resp.hovered() {
-            ui.painter().rect_filled(ir, CornerRadius::same(6), t.hover);
+            ui.painter().rect_filled(ir, CornerRadius::same(8), t.hover);
         }
         icons::paint(ui.painter(), Rect::from_center_size(ir.center(), Vec2::splat(RAIL_ICON)), icon, if active { t.accent_text } else { t.icon });
         let shown = crate::widgets::elide_font(ui, label, (r.width() - 6.0).max(0.0), regular(10.0));

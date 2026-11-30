@@ -157,7 +157,8 @@ fn main_width(groups: &[Group], board: bool) -> f32 {
 fn main_toolbar(app: &mut FigApp, ui: &mut Ui, canvas: Rect, t: &Tokens, board: bool) {
     let groups = if board { BOARD_GROUPS } else { GROUPS };
     let width = main_width(groups, board);
-    let rect = pill(ui, &mut app.ui.nav, canvas, width, t);
+    let reduce_motion = app.reduce_motion();
+    let rect = pill(ui, &mut app.ui.nav, canvas, width, t, reduce_motion);
     let cy = rect.center().y;
     let scroll = pill_scroll(ui, rect, width);
     let outer_clip = ui.clip_rect();
@@ -181,6 +182,8 @@ fn main_toolbar(app: &mut FigApp, ui: &mut Ui, canvas: Rect, t: &Tokens, board: 
         mode_switcher(app, ui, x, cy, t);
     }
     ui.set_clip_rect(outer_clip);
+    let mode_rect = floating_top_mode_capsule(app, ui, canvas, t, board);
+    top_hud_capsule(app, ui, canvas, mode_rect, t);
     help_button(app, ui, canvas, rect, t);
 }
 
@@ -264,9 +267,9 @@ fn actions_button(app: &mut FigApp, ui: &mut Ui, x: f32, cy: f32, t: &Tokens) ->
     // The Actions button reads on while its panel is open; clicking it again closes it.
     let open = app.ui.palette.is_some();
     if open {
-        ui.painter().rect_filled(r, CornerRadius::same(5), t.accent);
+        ui.painter().rect_filled(r, CornerRadius::same(8), t.accent);
     } else if resp.hovered() {
-        ui.painter().rect_filled(r, CornerRadius::same(5), t.hover);
+        ui.painter().rect_filled(r, CornerRadius::same(8), t.hover);
     }
     icons::paint(ui.painter(), glyph_rect(r), Icon::Actions, if open { t.accent_on } else { t.icon });
     if resp.clicked() {
@@ -286,22 +289,21 @@ fn mode_switcher(app: &mut FigApp, ui: &mut Ui, x: f32, cy: f32, t: &Tokens) {
         crate::RightTab::Chat => 4,
     };
     let seg = Rect::from_min_size(pos2(x, cy - TOOL_CELL / 2.0), vec2(4.0 * TOOL_CELL, TOOL_CELL));
-    ui.painter().rect_filled(seg, CornerRadius::same(5), t.field);
+    ui.painter().rect_filled(seg, CornerRadius::same(9), t.field);
     for (i, (icon, tip)) in modes.iter().enumerate() {
         let r = Rect::from_min_size(pos2(seg.min.x + i as f32 * TOOL_CELL, seg.min.y), vec2(TOOL_CELL, TOOL_CELL));
         let resp = ui.interact(r, ui.scope_id().with(("mode", i)), Sense::click()).on_hover_text(*tip);
         a11y::toggle(&resp, tip, i == active);
         if i == active {
-            // The current mode lifts with a plain inset, no outline.
-            ui.painter().rect_filled(r.shrink(2.0), CornerRadius::same(3), t.panel);
+            ui.painter().rect_filled(r.shrink(2.0), CornerRadius::same(7), t.accent);
         } else if resp.hovered() {
-            ui.painter().rect_filled(r, CornerRadius::same(5), t.hover);
+            ui.painter().rect_filled(r.shrink(2.0), CornerRadius::same(7), t.hover);
         }
         icons::paint(
             ui.painter(),
             Rect::from_center_size(r.center(), vec2(MODE_GLYPH, MODE_GLYPH)),
             *icon,
-            if i == active { t.accent_text } else { t.icon_secondary },
+            if i == active { t.accent_on } else { t.icon_secondary },
         );
         if resp.clicked() {
             pick_mode(app, i);
@@ -329,15 +331,17 @@ fn pick_mode(app: &mut FigApp, i: usize) {
 
 /// The floating help button at the bottom right of the canvas.
 fn help_button(app: &mut FigApp, ui: &mut Ui, canvas: Rect, pill: Rect, t: &Tokens) {
-    let mut hr = Rect::from_center_size(pos2(canvas.max.x - 32.0, canvas.max.y - 32.0), vec2(32.0, 32.0));
+    let mut hr = Rect::from_center_size(pos2(canvas.max.x - 32.0, canvas.max.y - 32.0), vec2(34.0, 34.0));
     // Above the pill when they'd overlap (a narrow window).
     if hr.intersects(pill) {
         hr = hr.translate(vec2(0.0, -(pill.height() + 12.0)));
     }
-    let hresp = ui.interact(hr, ui.scope_id().with("help"), Sense::click()).tip(tr("Help and resources"));
-    ui.painter().circle_filled(hr.center() + vec2(0.0, 1.0), 17.0, Color32::from_black_alpha(20));
-    ui.painter().circle_filled(hr.center(), 16.0, t.panel);
-    ui.painter().text(hr.center(), Align2::CENTER_CENTER, "?", crate::theme::regular(15.0), t.text);
+    let hresp = ui.interact(hr, ui.scope_id().with("help"), Sense::CLICK | Sense::DRAG).tip(tr("Help and resources"));
+    crate::theme::paint_liquid_glass(ui.painter(), hr, 17, t, app.reduce_motion(), false);
+    if hresp.hovered() {
+        ui.painter().rect_filled(hr.shrink(2.0), CornerRadius::same(15), t.hover);
+    }
+    ui.painter().text(hr.center(), Align2::CENTER_CENTER, "?", crate::theme::semibold(14.0), t.text);
     crate::right::menu_popup(&hresp).show(|ui| {
         for (l, c) in [
             (tr("Getting started"), "help.gettingStarted"),
@@ -374,7 +378,8 @@ fn view_only_toolbar(app: &mut FigApp, ui: &mut Ui, why: &'static str) {
     let text = ui.painter().layout_no_wrap(label.to_string(), crate::theme::semibold(11.5), t.text);
     let badge_w = 12.0 + 14.0 + 6.0 + text.size().x + 12.0;
     let width = PAD * 2.0 + tools.len() as f32 * (TOOL_CELL + GAP) + DIVIDER + GAP + badge_w;
-    let rect = pill(ui, &mut app.ui.nav, app.canvas.rect, width, &t);
+    let reduce_motion = app.reduce_motion();
+    let rect = pill(ui, &mut app.ui.nav, app.canvas.rect, width, &t, reduce_motion);
     let cy = rect.center().y;
     let mut x = rect.min.x + PAD;
     for &(tool, icon) in tools {
@@ -403,7 +408,8 @@ fn edit_toolbar(app: &mut FigApp, ui: &mut Ui, current: VTool) {
     let t = Tokens::get(ui.ctx());
     let canvas = app.canvas.rect;
     let width = VTool::ALL.len() as f32 * (TOOL_CELL + GAP) + PAD * 2.0 + DIVIDER + GAP + DONE_W;
-    let rect = pill(ui, &mut app.ui.nav, canvas, width, &t);
+    let reduce_motion = app.reduce_motion();
+    let rect = pill(ui, &mut app.ui.nav, canvas, width, &t, reduce_motion);
     let cy = rect.center().y;
     let mut x = rect.min.x + PAD;
     // Holding Cmd with the Move tool bends: show it.
@@ -455,7 +461,8 @@ fn builder_toolbar(app: &mut FigApp, ui: &mut Ui) {
     };
     let galley = ui.painter().layout_no_wrap(hint, regular(12.0), t.text_secondary);
     let width = PAD * 2.0 + 2.0 * (TOOL_CELL + GAP) + 2.0 * (DIVIDER + GAP) + galley.size().x + GAP + DONE_W;
-    let rect = pill(ui, &mut app.ui.nav, app.canvas.rect, width, &t);
+    let reduce_motion = app.reduce_motion();
+    let rect = pill(ui, &mut app.ui.nav, app.canvas.rect, width, &t, reduce_motion);
     let cy = rect.center().y;
     let mut x = rect.min.x + PAD;
     for (mode, icon, tip) in [("merge", Icon::ShapeBuilder, tr("Merge regions")), ("remove", Icon::ShapeBuilderRemove, tr("Remove regions"))] {
@@ -489,7 +496,7 @@ pub(crate) fn pill_rect(canvas: Rect, width: f32) -> Rect {
 
 /// The floating pill (shadow, panel, border) `width` wide at the bottom centre of the canvas: the
 /// toolbar region keyboard navigation moves through.
-fn pill(ui: &Ui, nav: &mut Nav, canvas: Rect, width: f32, t: &Tokens) -> Rect {
+fn pill(ui: &Ui, nav: &mut Nav, canvas: Rect, width: f32, t: &Tokens, reduce_motion: bool) -> Rect {
     let rect = pill_rect(canvas, width);
     // The pill takes the press and the drag over it: its buttons sense clicks only, and egui gives
     // a drag the canvas under them would sense to the canvas, so the pen placed an anchor there.
@@ -498,12 +505,150 @@ fn pill(ui: &Ui, nav: &mut Nav, canvas: Rect, width: f32, t: &Tokens) -> Rect {
     a11y::area(nav, Region::Toolbar, rect);
     a11y::container_bounds(ui, rect);
     let painter = ui.painter();
-    for (i, a) in [(6.0, 10u8), (3.0, 16), (1.0, 24)] {
-        painter.rect_filled(rect.expand(i).translate(vec2(0.0, i * 0.5)), CornerRadius::same((13.0 + i) as u8), Color32::from_black_alpha(a));
-    }
-    painter.rect_filled(rect, CornerRadius::same(13), t.panel);
-    painter.rect_stroke(rect, CornerRadius::same(13), Stroke::new(1.0, t.border), StrokeKind::Inside);
+    crate::theme::paint_liquid_glass(painter, rect, 16, t, reduce_motion, true);
     rect
+}
+
+/// Floating Liquid Glass workspace mode capsule near the top center of the canvas.
+fn floating_top_mode_capsule(app: &mut FigApp, ui: &mut Ui, canvas: Rect, t: &Tokens, board: bool) -> Option<Rect> {
+    if board || app.ui.narrow || canvas.width() < 600.0 || canvas.height() < 260.0 {
+        return None;
+    }
+    // Keep clear of top canvas banners (version/branch preview).
+    if app.session.ds().is_ok_and(|d| d.preview.is_some()) {
+        return None;
+    }
+    let modes = [
+        (crate::RightTab::Design, tr("Design")),
+        (crate::RightTab::Prototype, tr("Prototype")),
+        (crate::RightTab::Inspect, "Dev Mode"),
+        (crate::RightTab::Chat, crate::chat::tab_label()),
+    ];
+    let item_heights = 26.0;
+    let pad = 5.0;
+    let gap = 4.0;
+    let mut widths = [0.0f32; 4];
+    for (idx, (_, label)) in modes.iter().enumerate() {
+        let g = ui.painter().layout_no_wrap((*label).to_owned(), crate::theme::semibold(11.5), t.text);
+        widths[idx] = g.size().x + 22.0;
+    }
+    let total_w: f32 = widths.iter().sum::<f32>() + gap * (modes.len() as f32 - 1.0) + pad * 2.0;
+    if total_w > canvas.width() - 32.0 {
+        return None;
+    }
+    let cap_rect = Rect::from_center_size(pos2(canvas.center().x, canvas.min.y + 12.0 + 18.0), vec2(total_w, 36.0));
+    // Eat press/drag on the floating capsule so clicks never fall through to canvas tools (e.g. Pen).
+    ui.interact(cap_rect, ui.scope_id().with("top_mode_pill"), Sense::CLICK | Sense::DRAG);
+    crate::theme::paint_liquid_glass(ui.painter(), cap_rect, 18, t, app.reduce_motion(), false);
+
+    let mut x = cap_rect.min.x + pad;
+    let cy = cap_rect.center().y;
+    for (idx, (tab, label)) in modes.iter().enumerate() {
+        let w = widths[idx];
+        let r = Rect::from_min_size(pos2(x, cy - item_heights / 2.0), vec2(w, item_heights));
+        let active = app.ui.right_tab == *tab;
+        let resp = ui.interact(r, ui.scope_id().with(("top_mode", idx)), Sense::click()).tip(*label);
+        if active {
+            ui.painter().rect_filled(r, CornerRadius::same(13), t.accent);
+        } else if resp.hovered() {
+            ui.painter().rect_filled(r, CornerRadius::same(13), t.hover);
+        }
+        let col = if active {
+            t.accent_on
+        } else if resp.hovered() {
+            t.text
+        } else {
+            t.text_secondary
+        };
+        ui.painter().text(r.center(), Align2::CENTER_CENTER, *label, crate::theme::semibold(11.5), col);
+        if resp.clicked() {
+            if *tab == crate::RightTab::Design && app.session.tool.tool == ToolId::Pencil {
+                app.run("tool.set", json!({"tool": "move"}));
+            }
+            if app.ui.right_tab != *tab {
+                crate::proto_panel::open_editor(ui.ctx(), None);
+            }
+            app.ui.right_tab = *tab;
+            if *tab == crate::RightTab::Chat {
+                app.ui.chat.focus_draft = true;
+            }
+        }
+        x += w + gap;
+    }
+    Some(cap_rect)
+}
+
+/// Floating Liquid Glass top-right canvas HUD (`Undo | Redo | Zoom %`).
+fn top_hud_capsule(app: &mut FigApp, ui: &mut Ui, canvas: Rect, mode_rect: Option<Rect>, t: &Tokens) {
+    if app.ui.narrow || canvas.height() < 260.0 || app.session.ds().is_ok_and(|d| d.preview.is_some()) {
+        return;
+    }
+    let zoom = app.session.ds().map(|d| d.view.zoom).unwrap_or(1.0);
+    let (undo_depth, redo_depth) = app.session.undo_depth();
+    let (can_undo, can_redo) = (undo_depth > 0, redo_depth > 0);
+    let zoom_str = format!("{}%", (zoom * 100.0).round());
+    let hud_w = 128.0;
+    let min_x = mode_rect.map_or(canvas.min.x + 14.0, |m| m.max.x + 12.0);
+    let left_x = canvas.max.x - 14.0 - hud_w;
+    if left_x < min_x {
+        return;
+    }
+    let hud = Rect::from_min_size(pos2(left_x, canvas.min.y + 12.0), vec2(hud_w, 36.0));
+    ui.interact(hud, ui.scope_id().with("hud_pill"), Sense::CLICK | Sense::DRAG);
+    crate::theme::paint_liquid_glass(ui.painter(), hud, 18, t, app.reduce_motion(), false);
+
+    let cy = hud.center().y;
+    let undo_r = Rect::from_min_size(pos2(hud.min.x + 6.0, cy - 14.0), vec2(28.0, 28.0));
+    let undo_label = crate::i18n::command("edit.undo", "Undo");
+    let undo_tip = match crate::shortcuts::shortcut("edit.undo") {
+        Some(k) => format!("{undo_label}  {}", pretty_shortcut(k)),
+        None => undo_label.to_string(),
+    };
+    let uresp = ui.interact(undo_r, ui.scope_id().with("hud_undo"), Sense::click()).tip(undo_tip);
+    if can_undo && uresp.hovered() {
+        ui.painter().rect_filled(undo_r, CornerRadius::same(10), t.hover);
+    }
+    icons::paint(
+        ui.painter(),
+        Rect::from_center_size(undo_r.center(), vec2(15.0, 15.0)),
+        Icon::Undo,
+        if can_undo { t.icon } else { t.text_tertiary },
+    );
+    if can_undo && uresp.clicked() {
+        app.run("edit.undo", json!({}));
+    }
+
+    let redo_r = Rect::from_min_size(pos2(undo_r.max.x + 2.0, cy - 14.0), vec2(28.0, 28.0));
+    let redo_label = crate::i18n::command("edit.redo", "Redo");
+    let redo_tip = match crate::shortcuts::shortcut("edit.redo") {
+        Some(k) => format!("{redo_label}  {}", pretty_shortcut(k)),
+        None => redo_label.to_string(),
+    };
+    let rresp = ui.interact(redo_r, ui.scope_id().with("hud_redo"), Sense::click()).tip(redo_tip);
+    if can_redo && rresp.hovered() {
+        ui.painter().rect_filled(redo_r, CornerRadius::same(10), t.hover);
+    }
+    icons::paint(
+        ui.painter(),
+        Rect::from_center_size(redo_r.center(), vec2(15.0, 15.0)),
+        Icon::Redo,
+        if can_redo { t.icon } else { t.text_tertiary },
+    );
+    if can_redo && rresp.clicked() {
+        app.run("edit.redo", json!({}));
+    }
+
+    let div_x = redo_r.max.x + 4.0;
+    ui.painter().line_segment([pos2(div_x, cy - 9.0), pos2(div_x, cy + 9.0)], Stroke::new(1.0, t.border));
+
+    let zr = Rect::from_min_max(pos2(div_x + 4.0, cy - 14.0), pos2(hud.max.x - 6.0, cy + 14.0));
+    let zresp = ui.interact(zr, ui.scope_id().with("hud_zoom"), Sense::click()).tip(tr("Zoom"));
+    if zresp.hovered() {
+        ui.painter().rect_filled(zr, CornerRadius::same(10), t.hover);
+    }
+    ui.painter().text(pos2(zr.min.x + 8.0, cy), Align2::LEFT_CENTER, zoom_str, crate::theme::semibold(11.0), t.text);
+    icons::paint(ui.painter(), Rect::from_center_size(pos2(zr.max.x - 10.0, cy), vec2(10.0, 10.0)), Icon::Chevron, t.icon_secondary);
+    crate::right::show_zoom_menu(app, &zresp);
 }
 
 /// A square tool button: accent when active, tinted on hover; `tip` is its tooltip and name.
@@ -519,7 +664,7 @@ pub(crate) fn tool_cell(ui: &mut Ui, t: &Tokens, r: Rect, id: impl egui::AsIdSal
     } else {
         Color32::TRANSPARENT
     };
-    ui.painter().rect_filled(r, CornerRadius::same(5), bg);
+    ui.painter().rect_filled(r, CornerRadius::same(8), bg);
     icons::paint(ui.painter(), glyph_rect(r), icon, if active { t.accent_on } else { t.icon });
     resp
 }
@@ -537,7 +682,7 @@ fn done_button(ui: &mut Ui, t: &Tokens, x: f32, cy: f32, tip: &str) -> bool {
     divider(ui, t, x, cy);
     let done = Rect::from_min_size(pos2(x + DIVIDER + GAP, cy - 14.0), vec2(DONE_W, 28.0));
     let resp = ui.interact(done, ui.scope_id().with("tool_done"), Sense::click()).tip(tip);
-    ui.painter().rect_filled(done, CornerRadius::same(6), if resp.hovered() { t.accent_hover } else { t.accent });
+    ui.painter().rect_filled(done, CornerRadius::same(14), if resp.hovered() { t.accent_hover } else { t.accent });
     ui.painter().text(done.center(), Align2::CENTER_CENTER, tr("Done"), crate::theme::semibold(11.5), t.accent_on);
     resp.clicked()
 }
@@ -555,7 +700,9 @@ fn options_flyout(app: &mut FigApp, ui: &mut Ui, g: &Group, bottom_left: egui::P
     let mut chosen = None;
     egui::Area::new(flyout_id(g.key)).fixed_pos(pos2(bottom_left.x, bottom_left.y - size.y)).order(egui::Order::Foreground).show(ui.ctx(), |ui| {
         let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-        ui.painter().rect_filled(rect, CornerRadius::same(13), t.menu);
+        ui.painter().rect_filled(rect.expand(3.0).translate(vec2(0.0, 2.0)), CornerRadius::same(16), Color32::from_black_alpha(32));
+        ui.painter().rect_filled(rect, CornerRadius::same(14), t.menu);
+        ui.painter().rect_stroke(rect, CornerRadius::same(14), Stroke::new(1.0, Color32::from_white_alpha(28)), StrokeKind::Inside);
         for (i, c) in items.iter().enumerate() {
             let at = vec2((i % cols) as f32, (i / cols) as f32) * (cell + 4.0);
             let r = Rect::from_min_size(rect.min + vec2(pad, pad) + at, vec2(cell, cell));
@@ -592,7 +739,9 @@ fn flyout(app: &mut FigApp, ui: &mut Ui, g: &Group, bottom_left: egui::Pos2) {
     let mut place_image_clicked = false;
     egui::Area::new(flyout_id(g.key)).fixed_pos(pos2(bottom_left.x, bottom_left.y - h)).order(egui::Order::Foreground).show(ui.ctx(), |ui| {
         let (rect, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
-        ui.painter().rect_filled(rect, CornerRadius::same(13), t.menu);
+        ui.painter().rect_filled(rect.expand(3.0).translate(vec2(0.0, 2.0)), CornerRadius::same(16), Color32::from_black_alpha(32));
+        ui.painter().rect_filled(rect, CornerRadius::same(14), t.menu);
+        ui.painter().rect_stroke(rect, CornerRadius::same(14), Stroke::new(1.0, Color32::from_white_alpha(28)), StrokeKind::Inside);
         let mut y = rect.min.y + 8.0;
         for (tid, icon) in g.tools {
             let r = Rect::from_min_size(pos2(rect.min.x + 8.0, y), vec2(w - 16.0, item_h));

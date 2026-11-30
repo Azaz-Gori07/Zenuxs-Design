@@ -10,10 +10,10 @@ use figcraft_engine::templates::{Kind, TEMPLATES, Template};
 use serde_json::json;
 
 use crate::FigApp;
-use crate::a11y;
+use crate::a11y::{self, Tip};
 use crate::i18n::{tr, tr_noop};
 use crate::icons::{self, Icon};
-use crate::theme::{ACCENT, Tokens, regular, semibold};
+use crate::theme::{Tokens, regular, semibold};
 use crate::widgets;
 pub mod home_recents;
 pub mod online;
@@ -55,6 +55,10 @@ pub struct Home {
     pub section: Section,
     /// Searches known files and starter templates together from the home sidebar.
     pub file_query: String,
+    /// Quick-launch prompt typed into the home screen AI omnibar.
+    pub ai_prompt: String,
+    /// Target preset for home AI omnibar: 0 = Auto, 1 = Mobile, 2 = Web, 3 = Tokens.
+    pub ai_platform: u8,
     /// The Templates search text and kind filter.
     pub query: String,
     pub kind: Option<Kind>,
@@ -142,9 +146,10 @@ fn listed(ui: &mut Ui, t: &Tokens, id: Id, height: f32, row: &FileRow) -> bool {
 pub fn show(app: &mut FigApp, ui: &mut Ui) {
     let t = Tokens::get(ui.ctx());
     dropped(app, ui.ctx());
-    egui::CentralPanel::default().frame(egui::Frame::NONE.fill(t.panel)).show(ui, |ui| {
+    egui::CentralPanel::default().frame(egui::Frame::NONE.fill(t.canvas)).show(ui, |ui| {
         let rect = ui.max_rect();
         let left = Rect::from_min_size(rect.min, vec2(SIDEBAR, rect.height()));
+        ui.painter().rect_filled(left, CornerRadius::ZERO, t.panel);
         ui.painter().line_segment([left.right_top(), left.right_bottom()], Stroke::new(1.0, t.border));
         sidebar(app, ui, &t, left);
         if app.ui.home_view.file_query.trim().is_empty() && app.ui.home_view.section == Section::Online {
@@ -313,25 +318,30 @@ fn focus_ring(ui: &Ui, t: &Tokens, rect: Rect, resp: &Response, radius: u8) {
 
 /// A card's background and border (lit on hover, ringed with the keyboard on it).
 fn card_frame(ui: &Ui, t: &Tokens, rect: Rect, resp: &Response) {
-    ui.painter().rect_filled(rect, CornerRadius::same(8), if resp.hovered() { t.hover } else { t.panel });
-    ui.painter().rect_stroke(rect, CornerRadius::same(8), Stroke::new(1.0, t.border), StrokeKind::Inside);
-    focus_ring(ui, t, rect, resp, 8);
+    ui.painter().rect_filled(rect, CornerRadius::same(12), if resp.hovered() { t.hover } else { t.panel });
+    ui.painter().rect_stroke(
+        rect,
+        CornerRadius::same(12),
+        Stroke::new(1.0, if resp.hovered() { t.border_strong } else { t.border }),
+        StrokeKind::Inside,
+    );
+    focus_ring(ui, t, rect, resp, 12);
 }
 
 fn heading(ui: &mut Ui, t: &Tokens, text: &str) {
-    ui.label(egui::RichText::new(text).font(semibold(18.0)).color(t.text));
-    ui.add_space(24.0);
+    ui.label(egui::RichText::new(text).font(semibold(19.0)).color(t.text));
+    ui.add_space(12.0);
 }
 
 fn subheading(ui: &mut Ui, t: &Tokens, text: &str) {
-    ui.add_space(28.0);
+    ui.add_space(18.0);
     ui.label(egui::RichText::new(text).font(semibold(12.0)).color(t.text_secondary));
-    ui.add_space(12.0);
+    ui.add_space(8.0);
 }
 
 /// A card with an icon tile, a title and a line under it; true when chosen.
 fn action_card(ui: &mut Ui, t: &Tokens, icon: Icon, title: &str, sub: &str) -> bool {
-    let (r, mut resp) = ui.allocate_exact_size(vec2(260.0, 72.0), Sense::click());
+    let (r, mut resp) = ui.allocate_exact_size(vec2(252.0, 58.0), Sense::click());
     a11y::button(&resp, title);
     // One line each inside the card; a long translation ends with an ellipsis, in full on hover.
     let text_w = r.width() - 72.0;
@@ -340,16 +350,117 @@ fn action_card(ui: &mut Ui, t: &Tokens, icon: Icon, title: &str, sub: &str) -> b
         resp = resp.on_hover_text(format!("{title}\n{sub}"));
     }
     card_frame(ui, t, r, &resp);
-    let ir = Rect::from_min_size(pos2(r.min.x + 16.0, r.center().y - 16.0), vec2(32.0, 32.0));
-    ui.painter().rect_filled(ir, CornerRadius::same(6), t.accent);
-    icons::paint(ui.painter(), ir.shrink(8.0), icon, t.accent_on);
-    ui.painter().text(pos2(r.min.x + 60.0, r.center().y - 8.0), Align2::LEFT_CENTER, title_shown, semibold(12.0), t.text);
-    ui.painter().text(pos2(r.min.x + 60.0, r.center().y + 9.0), Align2::LEFT_CENTER, sub_shown, regular(11.0), t.text_secondary);
+    let ir = Rect::from_min_size(pos2(r.min.x + 14.0, r.center().y - 15.0), vec2(30.0, 30.0));
+    ui.painter().rect_filled(ir, CornerRadius::same(8), t.selected_row);
+    ui.painter().rect_stroke(ir, CornerRadius::same(8), Stroke::new(1.0, t.border), StrokeKind::Inside);
+    icons::paint(ui.painter(), ir.shrink(7.0), icon, t.text);
+    ui.painter().text(pos2(r.min.x + 56.0, r.center().y - 8.0), Align2::LEFT_CENTER, title_shown, semibold(12.0), t.text);
+    ui.painter().text(pos2(r.min.x + 56.0, r.center().y + 8.0), Align2::LEFT_CENTER, sub_shown, regular(11.0), t.text_secondary);
     resp.clicked()
+}
+
+/// Centered Raycast-style AI studio omnibar on the Home stage.
+fn ai_omnibar(app: &mut FigApp, ui: &mut Ui, t: &Tokens) {
+    let width = ui.available_width().min(796.0);
+    let box_h = 78.0;
+    let (rect, _) = ui.allocate_exact_size(vec2(width, box_h), Sense::hover());
+    crate::theme::paint_liquid_glass(ui.painter(), rect, 16, t, app.reduce_motion(), false);
+
+    let field_r = Rect::from_min_max(pos2(rect.min.x + 14.0, rect.min.y + 9.0), pos2(rect.max.x - 14.0, rect.max.y - 38.0));
+    let id = Id::unique("home_ai_omnibar");
+    let focused = ui.memory(|m| m.has_focus(id));
+    if focused {
+        ui.painter().rect_stroke(rect, CornerRadius::same(16), Stroke::new(1.2, t.accent), StrokeKind::Inside);
+    }
+
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(field_r).layout(egui::Layout::top_down(egui::Align::Min)));
+    let resp = child.add(
+        egui::TextEdit::singleline(&mut app.ui.home_view.ai_prompt)
+            .id(id)
+            .frame(egui::Frame::NONE)
+            .desired_width(field_r.width())
+            .hint_text("Describe a screen, design system, or flow to create with AI…")
+            .font(regular(13.0))
+            .text_color(t.text),
+    );
+    let _ = &resp;
+
+    // Bottom omnibar action bar: /architect chip, Mobile/Web/Tokens selector, Generate CTA
+    let bar_y = rect.max.y - 19.0;
+    let mut x = rect.min.x + 14.0;
+    for (chip_idx, (label, insert)) in [("/architect", "/architect "), ("/polish", "/polish ")].into_iter().enumerate() {
+        let g = ui.painter().layout_no_wrap(label.into(), semibold(11.0), t.text_secondary);
+        let cr = Rect::from_min_size(pos2(x, bar_y - 12.0), vec2(g.size().x + 16.0, 24.0));
+        let cresp = ui.interact(cr, ui.scope_id().with(("home_skill_chip", chip_idx)), Sense::click()).tip("Insert AI skill command");
+        ui.painter().rect_filled(cr, CornerRadius::same(12), if cresp.hovered() { t.hover } else { t.field });
+        ui.painter().rect_stroke(cr, CornerRadius::same(12), Stroke::new(1.0, t.border), StrokeKind::Inside);
+        ui.painter().galley(cr.center() - g.size() / 2.0, g, if cresp.hovered() { t.text } else { t.text_secondary });
+        if cresp.clicked() && !app.ui.home_view.ai_prompt.contains(label) {
+            app.ui.home_view.ai_prompt = format!("{insert}{}", app.ui.home_view.ai_prompt.trim_start());
+            ui.memory_mut(|m| m.request_focus(id));
+        }
+        x = cr.max.x + 6.0;
+    }
+
+    for (idx, pname) in [(1u8, "Mobile"), (2u8, "Web"), (3u8, "Tokens")] {
+        let on = app.ui.home_view.ai_platform == idx;
+        let g = ui.painter().layout_no_wrap(pname.into(), semibold(11.0), t.text);
+        let pr = Rect::from_min_size(pos2(x, bar_y - 12.0), vec2(g.size().x + 16.0, 24.0));
+        if pr.max.x + 150.0 > rect.max.x {
+            break;
+        }
+        let presp = ui.interact(pr, ui.scope_id().with(("home_plat", idx)), Sense::click());
+        if on {
+            ui.painter().rect_filled(pr, CornerRadius::same(12), t.selected_row);
+            ui.painter().rect_stroke(pr, CornerRadius::same(12), Stroke::new(1.0, t.border_strong), StrokeKind::Inside);
+        } else if presp.hovered() {
+            ui.painter().rect_filled(pr, CornerRadius::same(12), t.hover);
+        }
+        ui.painter().galley(pr.center() - g.size() / 2.0, g, if on { t.text } else { t.text_secondary });
+        if presp.clicked() {
+            app.ui.home_view.ai_platform = if on { 0 } else { idx };
+        }
+        x = pr.max.x + 4.0;
+    }
+
+    let can = !app.ui.home_view.ai_prompt.trim().is_empty();
+    let gen_w = 96.0;
+    let gen_r = Rect::from_min_size(pos2(rect.max.x - 14.0 - gen_w, bar_y - 14.0), vec2(gen_w, 28.0));
+    let gresp = ui.interact(gen_r, ui.scope_id().with("home_ai_generate"), Sense::click()).tip("Create a new design file and start generating");
+    let gen_bg = if !can {
+        t.hover
+    } else if gresp.hovered() {
+        t.accent_hover
+    } else {
+        t.accent
+    };
+    ui.painter().rect_filled(gen_r, CornerRadius::same(14), gen_bg);
+    ui.painter().text(gen_r.center(), Align2::CENTER_CENTER, "Generate →", semibold(11.5), if can { t.accent_on } else { t.text_tertiary });
+
+    let enter_send = focused && ui.input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.shift);
+    if can && (gresp.clicked() || enter_send) {
+        let raw = std::mem::take(&mut app.ui.home_view.ai_prompt);
+        let prefix = match app.ui.home_view.ai_platform {
+            1 => "[Target: Mobile App 390x844] ",
+            2 => "[Target: Desktop Web 1440x900] ",
+            3 => "[Target: Design Tokens & Component Architecture Sheet] ",
+            _ => "",
+        };
+        let prompt = format!("{prefix}{}", raw.trim());
+        app.run("file.new", json!({}));
+        app.ui.home = false;
+        app.ui.right_tab = crate::RightTab::Chat;
+        if let Err(e) = crate::chat::send(app, &prompt) {
+            app.ui.chat.failure = Some(e);
+            app.ui.chat.draft = prompt;
+        }
+    }
+    ui.add_space(14.0);
 }
 
 fn recents(app: &mut FigApp, ui: &mut Ui, t: &Tokens) {
     heading(ui, t, tr("Recents"));
+    ai_omnibar(app, ui, t);
     let (mut new_file, mut new_board, mut open) = (false, false, false);
     ui.horizontal_wrapped(|ui| {
         new_file = action_card(ui, t, Icon::PenNib, tr("New design file"), tr("Start from a blank canvas"));
@@ -371,7 +482,7 @@ fn recents(app: &mut FigApp, ui: &mut Ui, t: &Tokens) {
     });
     opened_join(app);
     if !app.session.prefs.getting_started_dismissed {
-        ui.add_space(28.0);
+        ui.add_space(16.0);
         getting_started(app, ui, t);
     }
     open_files(app, ui, t, "");
@@ -402,7 +513,7 @@ fn open_files(app: &mut FigApp, ui: &mut Ui, t: &Tokens, query: &str) -> usize {
     for (i, d) in app.session.docs.iter().enumerate().filter(|(_, d)| hit(d)) {
         let detail = d.path.as_deref().unwrap_or_default();
         let row = FileRow {
-            mark: Some((icons::file_mark(d.doc.kind), ACCENT)),
+            mark: Some((icons::file_mark(d.doc.kind), t.accent_text)),
             name: &d.doc.name,
             ink: t.text,
             detail,
@@ -442,7 +553,7 @@ fn getting_started(app: &mut FigApp, ui: &mut Ui, t: &Tokens) {
     let rows = TIPS.len().div_ceil(columns);
     let (rect, _) = ui.allocate_exact_size(vec2(width, 52.0 + rows as f32 * cell_h + 8.0), Sense::hover());
     a11y::container_bounds(ui, rect);
-    ui.painter().rect_filled(rect, CornerRadius::same(8), t.field);
+    ui.painter().rect_filled(rect, CornerRadius::same(12), t.field);
     ui.painter().text(rect.min + vec2(16.0, 24.0), Align2::LEFT_CENTER, tr("Getting started"), semibold(13.0), t.text);
     let close = Rect::from_min_size(pos2(rect.max.x - 36.0, rect.min.y + 12.0), vec2(24.0, 24.0));
     if widgets::icon_button_at(
@@ -569,7 +680,7 @@ fn template_card(ui: &mut Ui, t: &Tokens, template: &Template, thumb: Option<&Th
     a11y::button(&resp, &format!("{name}: {description}"));
     card_frame(ui, t, r, &resp);
     let picture = Rect::from_min_size(r.min, vec2(CARD_W, THUMB_H)).shrink(1.0);
-    let top = CornerRadius { nw: 7, ne: 7, sw: 0, se: 0 };
+    let top = CornerRadius { nw: 11, ne: 11, sw: 0, se: 0 };
     match thumb {
         Some(thumb) => {
             ui.painter().rect_filled(picture, top, thumb.page);
