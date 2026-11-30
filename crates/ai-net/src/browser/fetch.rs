@@ -117,7 +117,7 @@ async fn ask_inner(request: &ChatRequest, on_event: &mut dyn FnMut(StreamEvent))
         on_event(event);
     }
     reader.release_lock();
-    finish(request.protocol, &collected)
+    finish(request.protocol, request.responses_api, &collected)
 }
 
 /// What a failed `fetch` means in words.

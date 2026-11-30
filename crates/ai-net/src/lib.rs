@@ -192,8 +192,20 @@ pub fn parse_events(
     events: &[(Option<String>, String)],
     on_chunk: &mut dyn FnMut(Chunk),
 ) -> Result<ChatResponse, TransportError> {
+    parse_events_for(protocol, false, data, events, on_chunk)
+}
+
+/// Turn one answer's events into chunks and an answer, routing OpenAI Responses streams when enabled.
+pub fn parse_events_for(
+    protocol: Protocol,
+    responses_api: bool,
+    data: &[String],
+    events: &[(Option<String>, String)],
+    on_chunk: &mut dyn FnMut(Chunk),
+) -> Result<ChatResponse, TransportError> {
     let (chunks, response) = match protocol {
         Protocol::Acp => return Err(TransportError::Other("an ACP agent does not stream over HTTP".into())),
+        Protocol::Openai if responses_api => responses::parse_stream(events),
         Protocol::Openai => openai::parse_stream(data),
         Protocol::Anthropic => anthropic::parse_stream(events),
         Protocol::Google => google::parse_stream(events),
@@ -210,16 +222,16 @@ pub fn parse_events(
 pub fn complete(endpoint: &Endpoint, request: &ChatRequest, on_chunk: &mut dyn FnMut(Chunk)) -> Result<ChatResponse, TransportError> {
     let body = protocol_body(endpoint, request)?;
     let url = request_url(endpoint, request);
-    let response = headers(endpoint, ureq::post(&url)).send_json(&body).map_err(|e| transport_error(&e.to_string()))?;
+    let agent = ureq::Agent::new_with_config(ureq::config::Config::builder().http_status_as_error(false).build());
+    let response = headers(endpoint, agent.post(&url)).send_json(&body).map_err(|e| transport_error(&e.to_string()))?;
     let status = response.status().as_u16();
-    if status != 200 {
-        // The error body is the provider's own words; a few of them say what went wrong
-        // more plainly than the status does.
+    if !(200..300).contains(&status) {
+        // Read the provider's own response body on 4xx/5xx so actual limit/quota/validation reasons surface verbatim.
         let mut body = response.into_body();
         let text = body.read_to_string().unwrap_or_default();
         return Err(transport_error(&format!("{status} {text}")));
     }
-    read_stream(response.into_body().into_reader(), endpoint.protocol, on_chunk)
+    read_stream(response.into_body().into_reader(), endpoint.protocol, endpoint.responses_api, on_chunk)
 }
 
 /// The URL one request goes to.
@@ -246,14 +258,18 @@ fn headers(endpoint: &Endpoint, http: ureq::RequestBuilder<ureq::typestate::With
 
 /// Read one answer's stream, turning its events into chunks and an answer.
 #[cfg(not(target_arch = "wasm32"))]
-fn read_stream(reader: impl std::io::Read, protocol: Protocol, on_chunk: &mut dyn FnMut(Chunk)) -> Result<ChatResponse, TransportError> {
+fn read_stream(
+    reader: impl std::io::Read,
+    protocol: Protocol,
+    responses_api: bool,
+    on_chunk: &mut dyn FnMut(Chunk),
+) -> Result<ChatResponse, TransportError> {
     let mut events: Vec<(Option<String>, String)> = Vec::new();
     let mut data: Vec<String> = Vec::new();
     let result = sse::read_events(&mut { reader }, &|| false, &mut |event| {
-        // The parsers take one shape: OpenAI's unnamed data payloads, the others' named
-        // events. Reading is stopped by the parsers' own errors, not here.
+        // The parsers take one shape: OpenAI chat completions' unnamed data payloads, and named events for Responses/Anthropic/Google.
         match protocol {
-            Protocol::Openai => data.push(event.data),
+            Protocol::Openai if !responses_api => data.push(event.data),
             _ => events.push((event.event, event.data)),
         }
         true
@@ -264,7 +280,7 @@ fn read_stream(reader: impl std::io::Read, protocol: Protocol, on_chunk: &mut dy
     if let Err(e) = result {
         return Err(TransportError::BadResponse(e.to_string()));
     }
-    parse_events(protocol, &data, &events, on_chunk)
+    parse_events_for(protocol, responses_api, &data, &events, on_chunk)
 }
 
 /// Extract an error message from a provider response payload, if present.
@@ -277,7 +293,23 @@ fn extract_error_detail(text: &str) -> Option<String> {
                 return Some(trimmed.to_string());
             }
         }
-        if let Some(msg) = v.get("message").and_then(|m| m.as_str()) {
+        if let Some(msg) = v.get("error").and_then(|e| e.as_str()) {
+            let trimmed = msg.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+        for key in ["message", "detail", "msg", "error_description"] {
+            if let Some(msg) = v.get(key).and_then(|m| m.as_str()) {
+                let trimmed = msg.trim();
+                if !trimmed.is_empty() {
+                    return Some(trimmed.to_string());
+                }
+            }
+        }
+        if let Some(first) = v.get("errors").and_then(|e| e.as_array()).and_then(|a| a.first())
+            && let Some(msg) = first.get("message").and_then(|m| m.as_str()).or_else(|| first.as_str())
+        {
             let trimmed = msg.trim();
             if !trimmed.is_empty() {
                 return Some(trimmed.to_string());
@@ -290,16 +322,33 @@ fn extract_error_detail(text: &str) -> Option<String> {
 /// What a provider's failure means, from its status and its words.
 ///
 /// The chat shows a different sentence for a bad key than for a full rate limit, so the kinds
-/// matter; the words are the fallback, because every provider words its own errors.
+/// matter; the words are preserved verbatim whenever the upstream provider supplies an error message.
 pub fn transport_error(text: &str) -> TransportError {
     let lower = text.to_lowercase();
     let status = lower.split(' ').next().and_then(|s| s.parse::<u16>().ok());
 
     if let Some(detail) = extract_error_detail(text) {
+        if matches!(status, Some(401) | Some(403)) && detail.eq_ignore_ascii_case("bad key") {
+            return TransportError::Authentication;
+        }
         if let Some(s) = status {
             return TransportError::Other(format!("Provider Error ({s}): {detail}"));
         }
         return TransportError::Other(format!("Provider Error: {detail}"));
+    }
+
+    // Preserve plain-text upstream explanations (for example "429 your daily limit reached") when they are not generic status phrases.
+    if let Some(s) = status {
+        let rest = text.trim().split_once(' ').map(|(_, body)| body.trim()).unwrap_or_default();
+        let rest_lower = rest.to_lowercase();
+        let is_generic = rest.is_empty()
+            || matches!(
+                rest_lower.as_str(),
+                "unauthorized" | "forbidden" | "not found" | "model not found" | "too many requests" | "insufficient credits" | "payment required"
+            );
+        if !is_generic && matches!(s, 400 | 401 | 402 | 403 | 404 | 422 | 429) {
+            return TransportError::Other(format!("Provider Error ({s}): {rest}"));
+        }
     }
 
     match status {
@@ -407,6 +456,15 @@ mod tests {
         let e = transport_error(r#"404 {"error":{"message":"Upstream request failed: Endpoint is unavailable.","type":"server_error","code":404}}"#);
         assert!(matches!(e, TransportError::Other(_)));
         assert_eq!(e.message(), "Provider Error (404): Upstream request failed: Endpoint is unavailable.");
+
+        let limit = transport_error(r#"429 {"error":"your daily limit reached"}"#);
+        assert_eq!(limit.message(), "Provider Error (429): your daily limit reached");
+
+        let detail = transport_error(r#"429 {"detail":"Quota exceeded for today"}"#);
+        assert_eq!(detail.message(), "Provider Error (429): Quota exceeded for today");
+
+        let plain = transport_error("429 your daily limit reached");
+        assert_eq!(plain.message(), "Provider Error (429): your daily limit reached");
     }
 
     #[test]

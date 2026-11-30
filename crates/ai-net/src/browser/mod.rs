@@ -24,7 +24,7 @@
 use figcraft_ai::providers::Protocol;
 use figcraft_ai::transport::{ChatRequest, ChatResponse, Chunk, StreamEvent, Transport, TransportError};
 
-use crate::parse_events;
+use crate::parse_events_for;
 
 #[cfg(target_arch = "wasm32")]
 mod fetch;
@@ -87,13 +87,13 @@ fn page_scheme() -> String {
 ///
 /// The SSE reader is pure `std::io::Read`, so the whole body goes through it. It is already
 /// bounded — [`MAX_REPLY`] — which is what the desktop client's socket does a piece at a time.
-fn finish(protocol: Protocol, bytes: &[u8]) -> Result<ChatResponse, TransportError> {
+fn finish(protocol: Protocol, responses_api: bool, bytes: &[u8]) -> Result<ChatResponse, TransportError> {
     let mut events: Vec<(Option<String>, String)> = Vec::new();
     let mut data: Vec<String> = Vec::new();
     let mut reader = std::io::Cursor::new(bytes.to_vec());
     let result = crate::sse::read_events(&mut reader, &|| false, &mut |event| {
         match protocol {
-            Protocol::Openai => data.push(event.data),
+            Protocol::Openai if !responses_api => data.push(event.data),
             _ => events.push((event.event, event.data)),
         }
         true
@@ -101,7 +101,7 @@ fn finish(protocol: Protocol, bytes: &[u8]) -> Result<ChatResponse, TransportErr
     if let Err(e) = result {
         return Err(TransportError::BadResponse(e.to_string()));
     }
-    parse_events(protocol, &data, &events, &mut |_| {})
+    parse_events_for(protocol, responses_api, &data, &events, &mut |_| {})
 }
 
 /// The most of a provider's error body that is repeated back.
@@ -224,7 +224,7 @@ mod tests {
             "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
             "data: [DONE]\n\n"
         );
-        let answer = finish(Protocol::Openai, body.as_bytes()).expect("the stream reads");
+        let answer = finish(Protocol::Openai, false, body.as_bytes()).expect("the stream reads");
         assert_eq!(answer.text, "Hello there");
         assert_eq!(answer.finish_reason.as_deref(), Some("stop"));
     }
@@ -234,7 +234,7 @@ mod tests {
         // The reader collects the whole body before decoding, so a multi-byte character split
         // by the network is still one character. This is the reason for collecting.
         let body = "data: {\"choices\":[{\"delta\":{\"content\":\"glaze — wabi\"}}]}\n\n";
-        let answer = finish(Protocol::Openai, body.as_bytes()).expect("the stream reads");
+        let answer = finish(Protocol::Openai, false, body.as_bytes()).expect("the stream reads");
         assert_eq!(answer.text, "glaze — wabi");
     }
 }

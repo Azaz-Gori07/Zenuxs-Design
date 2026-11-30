@@ -13,8 +13,9 @@ use serde_json::{Value, json};
 
 use crate::sse;
 
-/// The protocol version this client speaks, and the ones it accepts.
+/// The protocol version this client speaks by default, and every version it accepts from servers.
 pub const PROTOCOL_VERSION: &str = "2025-06-18";
+pub const SUPPORTED_VERSIONS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
 
 /// The most a server's answer may be.
 const MAX_REPLY: usize = 4 << 20;
@@ -58,21 +59,24 @@ impl Client {
 
     /// Open the session: `initialize`, then the handshake the protocol asks for.
     fn initialize_session(&mut self) -> Result<(), TransportError> {
-        let answer = self.call_rpc(
+        let (answer, header_session_id) = self.call_rpc_with_session(
             "initialize",
             Some(json!({
                 "protocolVersion": PROTOCOL_VERSION,
                 "capabilities": {},
-                "clientInfo": {"name": "figcraft", "version": figcraft_version()},
+                "clientInfo": {"name": "sycnui", "version": figcraft_version()},
             })),
         )?;
-        // The server's own version may be one this client also speaks; anything else is
-        // refused now rather than answered with misread tools later.
+        // Accept any MCP protocol version supported by sycnUI's client/server.
         let offered = answer.get("protocolVersion").and_then(Value::as_str).unwrap_or_default();
-        if !offered.is_empty() && offered != PROTOCOL_VERSION {
-            return Err(TransportError::Other(format!("the server speaks MCP {offered}; this build speaks {PROTOCOL_VERSION}")));
+        if !offered.is_empty() && !SUPPORTED_VERSIONS.contains(&offered) {
+            return Err(TransportError::Other(format!("the server speaks MCP {offered}; this build supports {}", SUPPORTED_VERSIONS.join(", "))));
         }
-        self.session = Some(answer.get("sessionId").and_then(Value::as_str).unwrap_or_default().to_string());
+        let session_id = header_session_id
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| answer.get("sessionId").and_then(Value::as_str).map(str::to_string))
+            .unwrap_or_default();
+        self.session = Some(session_id);
         // The protocol's handshake: the client says it is done initializing.
         let _ = self.call_rpc("notifications/initialized", None);
         Ok(())
@@ -109,9 +113,16 @@ impl Client {
 
     /// One JSON-RPC request, and the answer's `result`.
     fn call_rpc(&self, method: &str, params: Option<Value>) -> Result<Value, TransportError> {
+        self.call_rpc_with_session(method, params).map(|(value, _)| value)
+    }
+
+    /// One JSON-RPC request, returning `(result, mcp_session_id_header)`.
+    fn call_rpc_with_session(&self, method: &str, params: Option<Value>) -> Result<(Value, Option<String>), TransportError> {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let mut request = ureq::post(self.server.url.as_str())
+            let agent = ureq::Agent::new_with_config(ureq::config::Config::builder().http_status_as_error(false).build());
+            let mut request = agent
+                .post(self.server.url.as_str())
                 .header("content-type", "application/json")
                 .header("accept", "application/json, text/event-stream")
                 .header("mcp-protocol-version", PROTOCOL_VERSION);
@@ -126,12 +137,14 @@ impl Client {
             let body = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params.unwrap_or_else(|| json!({}))});
             let response = request.send_json(&body).map_err(rpc_error)?;
             let status = response.status().as_u16();
-            if status != 200 {
+            let header_session_id = response.headers().get("mcp-session-id").and_then(|v| v.to_str().ok()).map(str::to_string);
+            if !(200..300).contains(&status) {
                 let mut body = response.into_body();
                 let text = body.read_to_string().unwrap_or_default();
-                return Err(TransportError::BadResponse(format!("{status} {text}")));
+                return Err(crate::transport_error(&format!("{status} {text}")));
             }
-            read_result(response.into_body().into_reader())
+            let result = read_result(response.into_body().into_reader())?;
+            Ok((result, header_session_id))
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -250,7 +263,10 @@ mod tests {
     }
 
     #[test]
-    fn the_client_speaks_one_protocol_version() {
+    fn the_client_speaks_all_supported_protocol_versions() {
         assert_eq!(PROTOCOL_VERSION, "2025-06-18");
+        assert!(SUPPORTED_VERSIONS.contains(&"2025-06-18"));
+        assert!(SUPPORTED_VERSIONS.contains(&"2025-03-26"));
+        assert!(SUPPORTED_VERSIONS.contains(&"2024-11-05"));
     }
 }

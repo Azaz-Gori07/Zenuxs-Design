@@ -125,6 +125,30 @@ pub fn parse_stream(events: &[(Option<String>, String)]) -> Result<(Vec<Chunk>, 
                 response.finish_reason =
                     event.pointer("/response/status").and_then(Value::as_str).map(str::to_string).or(response.finish_reason.clone());
             }
+            "response.incomplete" => {
+                let reason = event
+                    .pointer("/response/incomplete_details/reason")
+                    .and_then(Value::as_str)
+                    .or_else(|| event.pointer("/response/status").and_then(Value::as_str))
+                    .unwrap_or("incomplete");
+                response.finish_reason = Some(reason.to_string());
+            }
+            "response.failed" => {
+                let msg = event
+                    .pointer("/response/error/message")
+                    .and_then(Value::as_str)
+                    .or_else(|| event.pointer("/error/message").and_then(Value::as_str))
+                    .unwrap_or("upstream responses API request failed");
+                return Err(format!("provider error: {msg}"));
+            }
+            "error" => {
+                let msg = event
+                    .pointer("/error/message")
+                    .and_then(Value::as_str)
+                    .or_else(|| event.get("message").and_then(Value::as_str))
+                    .unwrap_or("unknown provider error");
+                return Err(format!("provider error: {msg}"));
+            }
             _ => {}
         }
     }

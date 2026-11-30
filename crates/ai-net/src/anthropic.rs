@@ -178,6 +178,14 @@ pub fn parse_stream(events: &[(Option<String>, String)]) -> Result<(Vec<Chunk>, 
                     response.output_tokens = Some(tokens);
                 }
             }
+            "error" => {
+                let msg = event
+                    .pointer("/error/message")
+                    .and_then(Value::as_str)
+                    .or_else(|| event.get("message").and_then(Value::as_str))
+                    .unwrap_or("unknown provider error");
+                return Err(format!("provider error: {msg}"));
+            }
             _ => {}
         }
     }

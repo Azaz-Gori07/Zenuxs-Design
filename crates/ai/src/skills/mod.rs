@@ -436,7 +436,8 @@ impl SkillRouter {
         if tokens.is_empty() {
             return Vec::new();
         }
-        self.skills.iter().filter(|skill| skill.triggers.iter().chain(skill.aliases.iter()).any(|phrase| phrase_matches(phrase, &tokens))).collect()
+        // Match only `triggers` in natural-language prose; `aliases` are short command aliases (e.g. `/hero`, `/app`).
+        self.skills.iter().filter(|skill| skill.triggers.iter().any(|phrase| phrase_matches(phrase, &tokens))).collect()
     }
 
     /// Decide how the message should be handled.
@@ -863,6 +864,9 @@ mod tests {
         }
         let mobile = r.route("a fitness tracker mobile app with a home screen", None);
         assert!(mobile.matched.contains(&"design.mobile".to_string()), "{mobile:?}");
+        let apple_ev = r.route("/apple-design Design a sleek EV companion mobile app with a hero photo", None);
+        assert!(!apple_ev.matched.contains(&"design.landing-page".to_string()), "aliases must not match natural language: {apple_ev:?}");
+        assert!(!apple_ev.matched.contains(&"design.product-site".to_string()), "aliases must not match natural language: {apple_ev:?}");
     }
 
     #[test]

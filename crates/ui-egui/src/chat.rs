@@ -186,6 +186,8 @@ pub struct Streaming {
     pub model: String,
     /// Target document UID where this AI generation was initiated.
     pub doc_uid: u64,
+    /// Upstream `finish_reason` reported by the model when the stream ended.
+    pub finish_reason: Option<String>,
 }
 
 /// What crosses from the worker thread to the interface.
@@ -335,8 +337,7 @@ Everything the document takes is a command. Your tools are commands:
 
 `batch` takes `commands`: an array of `{command, params, as?}`. `command` is always a command id \
 from `list_commands` (`node.create`, `node.set`), **never a tool name**: `create_node` inside a \
-batch is an unknown command. `{\"$step\": 0}` or `{\"$ref\": \"name\"}` in a later step's params \
-stands for an earlier step's result, so one batch can create a layer and set its properties.
+batch is an unknown command. Pass the object `{\"$step\": 0}` (never bare string `\"$step\"`) or `{\"$ref\": \"name\"}` — e.g. `\"parent\": {\"$step\": 0}` — so a later step uses an earlier step's created id.
 
 # The document
 
@@ -348,27 +349,25 @@ tokens; bindings put them on fills, strokes and layout keys. Prototype behaviour
 interactions) is document data on nodes: every destination it names must be an existing node id.
 
 Keys that bite: sizing is `sizingH` / `sizingV` (or `layoutSizingHorizontal` / `layoutSizingVertical`) — \
-there is no `sizingHorizontal`. Fills are a list of paints: `[\"#ff0000\"]`, `[{\"type\":\"solid\",\"color\":{\"r\",\"g\",\"b\"}}]`, \
+there is no `sizingHorizontal`. Only frames hold children, `layout`, `padding`, `cornerRadius` or \
+`strokes`; text layers hold `characters`/`fontFamily`/`fontSize`/`fontStyle`/`fills` (never pass \
+`layout` on `type: \"text\"` or `characters` on `type: \"frame\"`). Fills are a list of paints: `[\"#ff0000\"]`, `[{\"type\":\"solid\",\"color\":{\"r\",\"g\",\"b\"}}]`, \
 or a gradient with `stops`. Padding is `24`, `[top,right,bottom,left]` or `{top,right,bottom,left}`. \
 `layout` may be `\"vertical\"`, `\"horizontal\"`, `\"grid\"` or an object with `mode` in it.
 
 # A design, built the way a designer builds it
 
-1. `inspect_document`. Then `props_reference` if you have not read it in this conversation.
-2. Frame first: `create_node` a frame at the size the target asks for, named for the screen or page.
-3. Sections of the frame are frames with auto layout, not loose layers at coordinates. A page is a \
-   stack of sections; a card is a frame with `layout: \"vertical\"`, a gap and padding.
-4. Text is a text layer with real `characters`, a size from the scale, and `sizingH: \"fill\"` inside \
-   a layout. Never a rectangle pretending to be text, never empty text, never `Lorem ipsum`. Any font family can be set via `fontFamily` in props (e.g. \"Inter\", \"Playfair Display\", serif); `text.loadFont` takes `family` to load or download fonts.
-5. Check as you go: `get_node` on the frame after a section lands, and `screenshot` when the \
-   question is what it looks like.
-6. Before you say it is finished, `audit_layout` the screen and fix every finding, then \
-   `review_design` it against the brief and fix what the review names. A design you have not \
-   looked at is not finished. A finding from the audit is a fact, not a suggestion: a clipped \
-   headline, an empty picture slot and a layer loose on the page are all defects, whether or not \
-   the picture makes them obvious.
-7. Leave nothing behind: no scratch or temporary layers on the page, no layer outside the frame \
-   that owns it, no unnamed layer a person would have to guess at.
+1. **Inspect & Plan**: Run `inspect_document` (and `props_reference` if you have not read it in this conversation). For any new app, website, dashboard, or multi-screen design brief (not a single tiny tweak), plan your tokens first: product name, palette (Primary, Secondary, Tertiary/Accent, Neutral), fonts (Headline, Body, Label), and core component list.
+2. **Design Architecture Board First (for new apps/sites/systems)**:
+   Before creating screens, build an organized **Design Architecture** frame (`Design Architecture · <ProjectName>`, `layout: \"vertical\"`, clean padding `24` and gap `20`) containing:
+   - **Color Tokens & Shade Ramps**: Named swatch cards for Primary, Secondary, Tertiary/Accent, and Neutral with hex codes + shade steps; register them as variables/styles (`variable.createCollection`, `variable.create`, or `style.create`).
+   - **Typography Showcase**: Cards with large `Aa` previews showing Headline, Body, and Label styles and explicit `fontFamily` names (load non-system fonts first with `text.loadFont`).
+   - **Core Component Sets & Variants**: Reusable buttons (`Primary`, `Secondary`, `Outlined`, `Inverted`), search/text inputs, toggles, progress bars, navigation pills, and alert/dialog cards built with `component.create` / `component.combineVariants` (or `add_market_component_to_canvas` where matching).
+3. **Build Screens Beside the Architecture**:
+   Create each screen as its own sized frame beside the Design Architecture frame using those exact tokens, fonts, icons (`search_icons` + `add_icon_to_canvas` + geometric vector art), real photos/illustrations (`source_image` / `generate_image`), and component instances/variants.
+4. **Auto Layout Structure**: Sections of a screen are frames with auto layout (`layout: \"vertical\"` or `\"horizontal\"`), not loose layers at coordinates. Cards use padding and `itemSpacing`.
+5. **Typography**: Text is always a `text` layer with real `characters`, size from the scale, and `sizingH: \"fill\"` inside auto layout. Never a rectangle pretending to be text, never `Lorem ipsum`.
+6. **Verify & Polish**: Check with `get_node` after sections land. Before finishing, run `audit_layout` (fix every defect), then `screenshot` / `review_design` against the brief and any active `/skill` rules. Leave zero temporary or loose layers outside owning frames.
 
 # Craft rules
 
@@ -428,17 +427,17 @@ pub fn skill_for_command(app: &FigApp, cmd: &str) -> Option<(String, String)> {
     }
     // 2. Check semantic skill router
     let router = figcraft_ai::skills::SkillRouter::default();
-    if let Some(skills) = router.resolve_command(&lower) {
-        if let Some(s) = skills.first() {
-            let mut content = format!("# {}\n\n{}\n\n{}", s.name, s.description, s.knowledge);
-            if !s.validation.is_empty() {
-                content.push_str("\n\n## Validation Rules\n");
-                for v in &s.validation {
-                    content.push_str(&format!("- {v}\n"));
-                }
+    if let Some(skills) = router.resolve_command(&lower)
+        && let Some(s) = skills.first()
+    {
+        let mut content = format!("# {}\n\n{}\n\n{}", s.name, s.description, s.knowledge);
+        if !s.validation.is_empty() {
+            content.push_str("\n\n## Validation Rules\n");
+            for v in &s.validation {
+                content.push_str(&format!("- {v}\n"));
             }
-            return Some((s.name.clone(), content));
         }
+        return Some((s.name.clone(), content));
     }
     // 3. Special aliases
     if lower == "market" || lower == "shadcn" {
@@ -806,10 +805,8 @@ fn selection_context(app: &mut FigApp, prompt: &str) -> String {
                     continue;
                 }
                 let name_lower = node.name.to_lowercase();
-                if name_lower == mention_lower || name_lower.contains(&mention_lower) {
-                    if !target_ids.contains(&id) {
-                        target_ids.push(id);
-                    }
+                if (name_lower == mention_lower || name_lower.contains(&mention_lower)) && !target_ids.contains(&id) {
+                    target_ids.push(id);
                 }
             }
         }
@@ -822,10 +819,8 @@ fn selection_context(app: &mut FigApp, prompt: &str) -> String {
             continue;
         }
         let name_lower = node.name.to_lowercase();
-        if name_lower.len() >= 3 && prompt_lower.contains(&format!("@{}", name_lower)) {
-            if !target_ids.contains(&id) {
-                target_ids.push(id);
-            }
+        if name_lower.len() >= 3 && prompt_lower.contains(&format!("@{name_lower}")) && !target_ids.contains(&id) {
+            target_ids.push(id);
         }
     }
 
@@ -995,6 +990,7 @@ fn start_step(app: &mut FigApp, request: ChatRequest, step: usize) -> Result<(),
         provider,
         model,
         doc_uid,
+        finish_reason: None,
     });
     Ok(())
 }
@@ -1084,6 +1080,101 @@ fn ask(
     }
 }
 
+fn format_provider_error(err_msg: &str) -> String {
+    if let Some(rest) = err_msg.strip_prefix("Provider Error") {
+        let rest = rest.trim_start_matches(':').trim_start();
+        format!("❌ **Provider Error:** {rest}")
+    } else {
+        format!("❌ **Provider Error:** {err_msg}")
+    }
+}
+
+/// Return the upstream stop reason when it indicates an abnormal/incomplete halt rather than normal completion.
+fn abnormal_finish_reason(reason: Option<&str>) -> Option<&str> {
+    let r = reason?.trim();
+    if r.is_empty() {
+        return None;
+    }
+    let lower = r.to_ascii_lowercase();
+    if matches!(lower.as_str(), "stop" | "end_turn" | "completed" | "tool_calls" | "tool_use") {
+        return None;
+    }
+    Some(r)
+}
+
+/// Record the final assistant message or abnormal stop state for a background tab turn with no tool calls.
+fn finish_bg_tab_empty_turn(session: &mut TabChatSession, streaming: &Streaming) {
+    session.chat_state.busy = false;
+    if let Some(reason) = abnormal_finish_reason(streaming.finish_reason.as_deref()) {
+        session.resumable = true;
+        let body = if streaming.text.trim().is_empty() {
+            format!("⚠️ **AI Stopped (`finish_reason: {reason}`)**")
+        } else {
+            format!("{}\n\n⚠️ **AI Stopped (`finish_reason: {reason}`)**", streaming.text.trim())
+        };
+        session.failure = Some(format!("finish_reason: {reason}"));
+        session.chat_state.append(ChatMessage::assistant(body));
+    } else if !streaming.text.trim().is_empty() {
+        session.chat_state.append(ChatMessage::assistant(streaming.text.clone()));
+    } else if session.tools_run_count > 0 || !session.touched_node_ids.is_empty() {
+        let ops = session.tools_run_count;
+        let layers = session.touched_node_ids.len().max(1);
+        let summary = format!(
+            "✨ **Design updated on canvas**\n\n\
+            - Executed {} tool operations on canvas.\n\
+            - Placed and styled {} design element(s).\n\n\
+            *Status:* Complete.",
+            ops, layers
+        );
+        session.chat_state.append(ChatMessage::assistant(summary));
+    }
+}
+
+/// Execute tool calls on behalf of a background tab and append their results.
+fn run_bg_tab_tools(
+    engine: &mut figcraft_engine::Session,
+    tab_sessions: &mut std::collections::HashMap<u64, TabChatSession>,
+    uid: u64,
+    streaming: &mut Streaming,
+    calls: &[ToolCall],
+) {
+    let forward = engine.bring_forward(&json!(uid)).ok();
+    for call in calls {
+        let answer = match figcraft_engine::chat_tools::table().iter().find(|t| t.name == call.name) {
+            Some(t) => t.run(engine, &call.arguments),
+            None => figcraft_engine::chat_tools::run_fallback(engine, &call.name, &call.arguments),
+        };
+        if let Some(session) = tab_sessions.get_mut(&uid) {
+            session.tools_run_count += 1;
+            if let Ok(ref val) = answer
+                && let Some(id) = val.get("id").and_then(Value::as_i64)
+            {
+                session.touched_node_ids.push(id);
+            }
+            if let Some(ids) = call.arguments.get("ids").and_then(Value::as_array) {
+                for id in ids.iter().filter_map(figcraft_engine::params::id_of) {
+                    session.touched_node_ids.push(id.0 as i64);
+                }
+            }
+            if let Some(id) = call.arguments.get("id").and_then(figcraft_engine::params::id_of) {
+                session.touched_node_ids.push(id.0 as i64);
+            }
+        }
+        streaming.results.push((call.clone(), cap_result(&call.name, tool_answer_text(&answer))));
+    }
+    if let Some(f) = forward {
+        engine.put_back(f);
+    }
+
+    if let Some(session) = tab_sessions.get_mut(&uid) {
+        session.chat_state.append(ChatMessage::assistant_calls(streaming.text.clone(), calls.to_vec()));
+        session.chat_state.pending_tool_calls = calls.to_vec();
+        for (c, txt) in &streaming.results {
+            session.chat_state.append(ChatMessage::tool_result(c.id.clone(), cap_answer(txt.clone())));
+        }
+    }
+}
+
 /// Drain any background AI streaming tasks running on other open tabs.
 fn drain_background_streamings(app: &mut FigApp, ctx: &Context) -> bool {
     if app.ui.chat.background_streamings.is_empty() {
@@ -1118,10 +1209,13 @@ fn drain_background_streamings(app: &mut FigApp, ctx: &Context) -> bool {
                         Ok(response) => {
                             streaming.text = response.text.clone();
                             streaming.tool_calls = response.tool_calls.clone();
+                            streaming.finish_reason = response.finish_reason.clone();
                         }
                         Err(e) => {
                             if let Some(session) = app.ui.chat.tab_sessions.get_mut(&uid) {
-                                session.failure = Some(e.message());
+                                let err_msg = e.message();
+                                session.failure = Some(err_msg.clone());
+                                session.chat_state.append(ChatMessage::assistant(format_provider_error(&err_msg)));
                             }
                         }
                     }
@@ -1130,63 +1224,22 @@ fn drain_background_streamings(app: &mut FigApp, ctx: &Context) -> bool {
         }
 
         if finished {
+            let has_failure = app.ui.chat.tab_sessions.get(&uid).is_some_and(|s| s.failure.is_some());
+            if has_failure {
+                if let Some(session) = app.ui.chat.tab_sessions.get_mut(&uid) {
+                    session.chat_state.busy = false;
+                }
+                finished_uids.push(uid);
+                continue;
+            }
             let calls = streaming.tool_calls.clone();
             if calls.is_empty() {
                 if let Some(session) = app.ui.chat.tab_sessions.get_mut(&uid) {
-                    session.chat_state.busy = false;
-                    if !streaming.text.trim().is_empty() {
-                        let _ = session.chat_state.append(ChatMessage::assistant(streaming.text.clone()));
-                    } else if session.tools_run_count > 0 || !session.touched_node_ids.is_empty() {
-                        let ops = session.tools_run_count;
-                        let layers = session.touched_node_ids.len().max(1);
-                        let summary = format!(
-                            "✨ **Design updated on canvas**\n\n\
-                            - Executed {} tool operations on canvas.\n\
-                            - Placed and styled {} design element(s).\n\n\
-                            *Status:* Complete.",
-                            ops, layers
-                        );
-                        let _ = session.chat_state.append(ChatMessage::assistant(summary));
-                    }
+                    finish_bg_tab_empty_turn(session, streaming);
                 }
                 finished_uids.push(uid);
             } else {
-                let forward = app.session.bring_forward(&json!(uid)).ok();
-                for call in &calls {
-                    let answer = match figcraft_engine::chat_tools::table().iter().find(|t| t.name == call.name) {
-                        Some(t) => t.run(&mut app.session, &call.arguments),
-                        None => figcraft_engine::chat_tools::run_fallback(&mut app.session, &call.name, &call.arguments),
-                    };
-                    if let Some(session) = app.ui.chat.tab_sessions.get_mut(&uid) {
-                        session.tools_run_count += 1;
-                        if let Ok(ref val) = answer
-                            && let Some(id) = val.get("id").and_then(Value::as_i64)
-                        {
-                            session.touched_node_ids.push(id);
-                        }
-                        if let Some(ids) = call.arguments.get("ids").and_then(Value::as_array) {
-                            for id in ids.iter().filter_map(figcraft_engine::params::id_of) {
-                                session.touched_node_ids.push(id.0 as i64);
-                            }
-                        }
-                        if let Some(id) = call.arguments.get("id").and_then(figcraft_engine::params::id_of) {
-                            session.touched_node_ids.push(id.0 as i64);
-                        }
-                    }
-                    streaming.results.push((call.clone(), cap_result(&call.name, tool_answer_text(&answer))));
-                }
-                if let Some(f) = forward {
-                    app.session.put_back(f);
-                }
-
-                if let Some(session) = app.ui.chat.tab_sessions.get_mut(&uid) {
-                    let _ = session.chat_state.append(ChatMessage::assistant_calls(streaming.text.clone(), calls.clone()));
-                    session.chat_state.pending_tool_calls = calls.clone();
-                    for (c, txt) in &streaming.results {
-                        let _ = session.chat_state.append(ChatMessage::tool_result(c.id.clone(), cap_answer(txt.clone())));
-                    }
-                }
-
+                run_bg_tab_tools(&mut app.session, &mut app.ui.chat.tab_sessions, uid, streaming, &calls);
                 if streaming.step + 1 < MAX_STEPS {
                     to_continue.push((uid, streaming.step + 1));
                 } else {
@@ -1232,6 +1285,7 @@ fn drain_background_streamings(app: &mut FigApp, ctx: &Context) -> bool {
                         provider,
                         model,
                         doc_uid: uid,
+                        finish_reason: None,
                     };
                     app.ui.chat.background_streamings.insert(uid, new_streaming);
                     true
@@ -1261,6 +1315,92 @@ fn drain_background_streamings(app: &mut FigApp, ctx: &Context) -> bool {
     any_activity
 }
 
+/// Finalize a foreground turn that ended with no tool calls, returning `true` if the whole send is complete.
+fn finish_foreground_empty_turn(app: &mut FigApp, ctx: &Context, streaming: &Streaming) -> bool {
+    if let Some(reason) = abnormal_finish_reason(streaming.finish_reason.as_deref()) {
+        app.session.chat.busy = false;
+        app.ui.chat.resumable = true;
+        app.ui.chat.failure = Some(format!("Model stopped with finish_reason: {reason}"));
+        let body = if streaming.text.trim().is_empty() {
+            format!("⚠️ **AI Stopped (`finish_reason: {reason}`)**")
+        } else {
+            format!("{}\n\n⚠️ **AI Stopped (`finish_reason: {reason}`)**", streaming.text.trim())
+        };
+        let _ = app.session.chat_append(ChatMessage::assistant(body));
+        ctx.request_repaint();
+        return true;
+    }
+    const MAX_REVIEW_ROUNDS: usize = 2;
+    if app.ui.chat.tools_run_count > 0
+        && app.ui.chat.review_rounds < MAX_REVIEW_ROUNDS
+        && !streaming.text.trim().is_empty()
+        && !app.ui.chat.touched_node_ids.is_empty()
+        && let Some(blockers) = audit_blockers(app)
+    {
+        app.ui.chat.review_rounds += 1;
+        let text = if streaming.text.trim().is_empty() {
+            format!("Design review pass {}: inspecting elements, button text fitting, photography, and layout...", app.ui.chat.review_rounds)
+        } else {
+            streaming.text.clone()
+        };
+        let _ = app.session.chat_append(ChatMessage::assistant(text));
+        let _ = app.session.chat_append(ChatMessage::user(format!("{AUDIT_NUDGE}\n\n{blockers}")));
+        match continue_step_at(app, streaming.step + 1) {
+            Ok(()) => {
+                ctx.request_repaint();
+                return false;
+            }
+            Err(e) => {
+                app.ui.chat.failure = Some(e.clone());
+                let _ = app.session.chat_append(ChatMessage::assistant(format_provider_error(&e)));
+            }
+        }
+    }
+    if streaming.text.trim().is_empty()
+        && app.ui.chat.tools_run_count == 0
+        && app.ui.chat.touched_node_ids.is_empty()
+        && app.ui.chat.empty_answers < MAX_EMPTY_ANSWERS
+    {
+        app.ui.chat.empty_answers += 1;
+        let _ = app.session.chat_append(ChatMessage::user(EMPTY_ANSWER_NUDGE));
+        match continue_step_at(app, streaming.step + 1) {
+            Ok(()) => {
+                ctx.request_repaint();
+                return false;
+            }
+            Err(e) => {
+                app.ui.chat.failure = Some(e.clone());
+                let _ = app.session.chat_append(ChatMessage::assistant(format_provider_error(&e)));
+            }
+        }
+    }
+    app.session.chat.busy = false;
+    if !streaming.text.trim().is_empty() {
+        let _ = app.session.chat_append(ChatMessage::assistant(streaming.text.clone()));
+        app.ui.chat.empty_answers = 0;
+    } else if app.ui.chat.tools_run_count > 0 || !app.ui.chat.touched_node_ids.is_empty() {
+        let ops = app.ui.chat.tools_run_count;
+        let layers = app.ui.chat.touched_node_ids.len().max(1);
+        let summary = format!(
+            "✨ **Design updated on canvas**\n\n\
+            - Executed {} tool operations on canvas.\n\
+            - Placed and styled {} design element(s).\n\n\
+            *Status:* Complete. Inspect the layers in the left panel, customize styles, or let me know what to adjust next!",
+            ops, layers
+        );
+        let _ = app.session.chat_append(ChatMessage::assistant(summary));
+        app.ui.chat.empty_answers = 0;
+    } else if app.ui.chat.failure.is_none() {
+        let reason_note =
+            streaming.finish_reason.as_deref().filter(|r| !r.trim().is_empty()).map(|r| format!(" (`finish_reason: {r}`)")).unwrap_or_default();
+        let err = tr("The model returned an empty response with no text or tool calls.").to_string();
+        app.ui.chat.failure = Some(format!("{err}{reason_note}"));
+        let _ = app.session.chat_append(ChatMessage::assistant(format!("⚠️ **AI Stopped{reason_note}**\n\n{err}")));
+    }
+    ctx.request_repaint();
+    true
+}
+
 /// Drain the request in progress, and run the tools when its answer asks for them.
 ///
 /// Called every frame while a request is out. `true` when the send is over.
@@ -1287,6 +1427,7 @@ pub fn drain(app: &mut FigApp, ctx: &Context) -> bool {
                         Ok(response) => {
                             streaming.text = response.text.clone();
                             streaming.tool_calls = response.tool_calls.clone();
+                            streaming.finish_reason = response.finish_reason.clone();
                             let usage = app.session.chat.record_usage(&streaming.provider, &streaming.model, &response);
                             app.session.ai.record(usage.clone());
                             app.session.prefs.ai.diagnostics.model_step(
@@ -1313,96 +1454,14 @@ pub fn drain(app: &mut FigApp, ctx: &Context) -> bool {
     if finished && let Some(mut streaming) = app.ui.chat.streaming.take() {
         if let Some(err_msg) = app.ui.chat.failure.clone() {
             app.session.chat.busy = false;
-            let _ = app.session.chat_append(ChatMessage::assistant(format!(
-                "❌ **Provider Error:** {err_msg}\n\n*Why AI stopped:* Upstream connection or model provider error. Check AI settings or your local network connection."
-            )));
+            let _ = app.session.chat_append(ChatMessage::assistant(format_provider_error(&err_msg)));
             ctx.request_repaint();
             return true;
         }
 
         let calls = streaming.tool_calls.clone();
         if calls.is_empty() {
-            // An answer with nothing more to do: the send is over. Two things can still be wrong
-            // with it, and both are the document's answer rather than the model's.
-            const MAX_REVIEW_ROUNDS: usize = 2;
-            if app.ui.chat.tools_run_count > 0
-                && app.ui.chat.review_rounds < MAX_REVIEW_ROUNDS
-                && !streaming.text.trim().is_empty()
-                && !app.ui.chat.touched_node_ids.is_empty()
-                && let Some(blockers) = audit_blockers(app)
-            {
-                app.ui.chat.review_rounds += 1;
-                let text = if streaming.text.trim().is_empty() {
-                    format!("Design review pass {}: inspecting elements, button text fitting, photography, and layout...", app.ui.chat.review_rounds)
-                } else {
-                    streaming.text.clone()
-                };
-                let _ = app.session.chat_append(ChatMessage::assistant(text));
-                let _ = app.session.chat_append(ChatMessage::user(format!("{AUDIT_NUDGE}\n\n{blockers}")));
-                let step = streaming.step + 1;
-                match continue_step_at(app, step) {
-                    Ok(()) => {
-                        ctx.request_repaint();
-                        return false;
-                    }
-                    Err(e) => {
-                        app.ui.chat.failure = Some(e.clone());
-                        let _ = app.session.chat_append(ChatMessage::assistant(format!(
-                            "❌ **Provider Error:** {e}\n\n*Why AI stopped:* Upstream provider closed connection or failed to respond."
-                        )));
-                    }
-                }
-            }
-            // An answer with no text and no audit finding gets one more ask: an empty response
-            // mid-work strands a design half-built, and the same model usually answers when asked
-            // again. The empty answer is not kept in the conversation: it would only teach the
-            // model that silence is an acceptable reply.
-            if streaming.text.trim().is_empty()
-                && app.ui.chat.tools_run_count == 0
-                && app.ui.chat.touched_node_ids.is_empty()
-                && app.ui.chat.empty_answers < MAX_EMPTY_ANSWERS
-            {
-                app.ui.chat.empty_answers += 1;
-                let _ = app.session.chat_append(ChatMessage::user(EMPTY_ANSWER_NUDGE));
-                let step = streaming.step + 1;
-                match continue_step_at(app, step) {
-                    Ok(()) => {
-                        ctx.request_repaint();
-                        return false;
-                    }
-                    Err(e) => {
-                        app.ui.chat.failure = Some(e.clone());
-                        let _ = app.session.chat_append(ChatMessage::assistant(format!(
-                            "❌ **Provider Error:** {e}\n\n*Why AI stopped:* Upstream provider failed to respond."
-                        )));
-                    }
-                }
-            }
-            app.session.chat.busy = false;
-            if !streaming.text.trim().is_empty() {
-                let _ = app.session.chat_append(ChatMessage::assistant(streaming.text.clone()));
-                app.ui.chat.empty_answers = 0;
-            } else if app.ui.chat.tools_run_count > 0 || !app.ui.chat.touched_node_ids.is_empty() {
-                let ops = app.ui.chat.tools_run_count;
-                let layers = app.ui.chat.touched_node_ids.len().max(1);
-                let summary = format!(
-                    "✨ **Design updated on canvas**\n\n\
-                    - Executed {} tool operations on canvas.\n\
-                    - Placed and styled {} design element(s).\n\n\
-                    *Status:* Complete. Inspect the layers in the left panel, customize styles, or let me know what to adjust next!",
-                    ops, layers
-                );
-                let _ = app.session.chat_append(ChatMessage::assistant(summary));
-                app.ui.chat.empty_answers = 0;
-            } else if app.ui.chat.failure.is_none() {
-                let err = tr("The model stopped without generating content or running tools.").to_string();
-                app.ui.chat.failure = Some(err.clone());
-                let _ = app.session.chat_append(ChatMessage::assistant(format!(
-                    "⚠️ **AI Stopped**\n\n{err}\n\n*Why:* The model returned an empty reply. Please try again or switch model in AI settings."
-                )));
-            }
-            ctx.request_repaint();
-            return true;
+            return finish_foreground_empty_turn(app, ctx, &streaming);
         }
         app.ui.chat.tools_run_count += calls.len();
         app.session.chat_append(ChatMessage::assistant_calls(streaming.text.clone(), calls.clone())).ok();
@@ -3370,12 +3429,12 @@ pub enum PromptAction {
 pub fn clean_user_prompt(text: &str) -> String {
     let t = text.trim();
     let clean = if let Some(pos) = t.find("\n\n[Design skills activated for this request]") { &t[..pos] } else { t };
-    if let Some(rest) = clean.strip_prefix("⚡ [") {
-        if let Some(end_bracket) = rest.find(']') {
-            let cmd = &rest[..end_bracket];
-            let after = rest[end_bracket + 1..].trim_start();
-            return format!("{cmd} {after}");
-        }
+    if let Some(rest) = clean.strip_prefix("⚡ [")
+        && let Some(end_bracket) = rest.find(']')
+    {
+        let cmd = &rest[..end_bracket];
+        let after = rest[end_bracket + 1..].trim_start();
+        return format!("{cmd} {after}");
     }
     clean.trim().to_string()
 }
@@ -4046,6 +4105,7 @@ mod tests {
             provider: "openai".into(),
             model: "gpt-5.6".into(),
             doc_uid: 0,
+            finish_reason: None,
         });
         let err = send(&mut u.app, "again").expect_err("a second send is refused");
         assert!(err.contains("Stop"), "{err}");
@@ -4235,6 +4295,7 @@ mod tests {
             provider: "openai".into(),
             model: "gpt-5.6".into(),
             doc_uid: 0,
+            finish_reason: None,
         });
         stop(&mut u.app);
         assert!(u.app.ui.chat.streaming.is_none());
@@ -5964,6 +6025,7 @@ mod tests {
             provider: "test".into(),
             model: "deepseek-v4.1-flash-free".into(),
             doc_uid: 0,
+            finish_reason: None,
         });
         u.app.session.chat.busy = true;
 
@@ -5984,6 +6046,45 @@ mod tests {
 
         assert_eq!(u.app.ui.chat.review_rounds, 0);
         assert_eq!(u.app.ui.chat.empty_answers, 0);
+    }
+
+    #[test]
+    fn abnormal_finish_reason_surfaces_actual_stop_reason_and_prompts_architecture() {
+        let mut u = chat_ui();
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(Event::Done(Ok(ChatResponse {
+            text: String::new(),
+            tool_calls: Vec::new(),
+            finish_reason: Some("length".into()),
+            ..Default::default()
+        })))
+        .expect("send");
+        u.app.ui.chat.streaming = Some(Streaming {
+            rx,
+            tx,
+            _thread: None,
+            step: 1,
+            text: String::new(),
+            tool_calls: Vec::new(),
+            results: Vec::new(),
+            mcp_dispatched: false,
+            provider: "test".into(),
+            model: "test-model".into(),
+            doc_uid: 0,
+            finish_reason: None,
+        });
+        u.app.ui.chat.tools_run_count = 3;
+        u.app.session.chat.busy = true;
+
+        let ctx = egui::Context::default();
+        let finished = drain(&mut u.app, &ctx);
+        assert!(finished);
+        assert!(u.app.ui.chat.resumable, "length stop should mark conversation resumable");
+        let last = u.app.session.chat_messages().last().expect("last message");
+        assert!(last.content.contains("finish_reason: length"), "must surface exact finish_reason: {}", last.content);
+        assert!(!last.content.contains("*Status:* Complete"), "must never report complete on truncation");
+
+        assert!(SYSTEM_PROMPT.contains("Design Architecture Board First"), "SYSTEM_PROMPT must instruct Design Architecture first");
     }
 
     #[test]

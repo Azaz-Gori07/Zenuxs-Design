@@ -245,7 +245,7 @@ fn audit_container(doc: &figcraft_doc::Document, n: &figcraft_doc::Node, out: &m
     }
 
     // A card or tile in a collection or product row with no image fill or image child
-    if is_card && !has_image_descendant(doc, n) && parent_w >= 100.0 && parent_h >= 100.0 {
+    if is_card && !is_design_specimen_card(doc, n) && !has_image_descendant(doc, n) && parent_w >= 100.0 && parent_h >= 100.0 {
         out.push(json!({
             "kind": "missing-image",
             "id": n.id.0,
@@ -254,6 +254,29 @@ fn audit_container(doc: &figcraft_doc::Document, n: &figcraft_doc::Node, out: &m
             "fix": format!("call source_image with layer id {} and a specific subject to place real photography", n.id.0),
         }));
     }
+}
+
+/// Design-system swatch, token, typography, and architecture specimen cards are intentionally
+/// non-photographic and should not trigger `missing-image`.
+fn is_design_specimen_card(doc: &figcraft_doc::Document, n: &figcraft_doc::Node) -> bool {
+    const SPECIMEN_MARKS: [&str; 9] = ["swatch", "token", "typography", "specimen", "palette", "architecture", "headline", "stat", "metric"];
+    let matches_marks = |name: &str| {
+        let lower = name.to_ascii_lowercase();
+        lower.contains("design architecture") || lower.contains("design system") || SPECIMEN_MARKS.iter().any(|m| lower.contains(m))
+    };
+    if matches_marks(&n.name) {
+        return true;
+    }
+    let mut cur = n.parent;
+    while let Some(pid) = cur {
+        let Some(p) = doc.node(pid) else { break };
+        let lower = p.name.to_ascii_lowercase();
+        if lower.contains("design architecture") || lower.contains("design system") || lower.contains("component set") {
+            return true;
+        }
+        cur = p.parent;
+    }
+    false
 }
 
 /// Whether a layer's name marks it as a button or interactive CTA.
@@ -662,6 +685,26 @@ mod tests {
         let found = report["findings"].as_array().expect("findings").iter().find(|f| f["id"] == tile_id && f["kind"] == "missing-image");
         let found = found.unwrap_or_else(|| panic!("missing image is reported: {report}"));
         assert!(found["fix"].as_str().unwrap_or_default().contains("source_image"), "{found}");
+    }
+
+    #[test]
+    fn design_architecture_swatch_and_typography_cards_are_not_flagged_as_missing_image() {
+        let mut s = session();
+        let board = s
+            .execute("node.create", &json!({"type": "frame", "x": 0, "y": 0, "width": 520, "height": 860, "name": "Design Architecture · VoltDrive"}))
+            .expect("board");
+        let board_id = board["id"].as_i64().expect("id");
+        let swatch = s
+            .execute(
+                "node.create",
+                &json!({"type": "frame", "parent": board_id, "x": 16, "y": 16, "width": 150, "height": 150, "name": "Primary Swatch Card", "props": {"fills": ["#0A84FF"]}}),
+            )
+            .expect("swatch");
+        let swatch_id = swatch["id"].as_i64().expect("id");
+
+        let report = audit(&mut s, json!({}));
+        let bogus = report["findings"].as_array().expect("findings").iter().find(|f| f["id"] == swatch_id && f["kind"] == "missing-image");
+        assert!(bogus.is_none(), "swatch card must not trigger missing-image: {report}");
     }
 
     #[test]

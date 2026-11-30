@@ -123,6 +123,10 @@ pub fn parse_stream(events: &[(Option<String>, String)]) -> Result<(Vec<Chunk>, 
     for (kind, payload) in events {
         let _ = kind;
         let event: Value = serde_json::from_str(payload).map_err(|e| format!("a stream event was not JSON: {e}"))?;
+        if let Some(err) = event.get("error") {
+            let msg = err.get("message").and_then(Value::as_str).unwrap_or("unknown provider error");
+            return Err(format!("provider error: {msg}"));
+        }
         if let Some(usage) = event.get("usageMetadata") {
             response.input_tokens = usage.get("promptTokenCount").and_then(Value::as_u64).or(response.input_tokens);
             response.output_tokens = usage.get("candidatesTokenCount").and_then(Value::as_u64).or(response.output_tokens);

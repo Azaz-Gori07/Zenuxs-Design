@@ -601,79 +601,105 @@ fn export_without_a_file(s: &mut crate::Session, arguments: &Value) -> Result<Va
     Ok(out)
 }
 
-/// Search curated and online icon collections by keyword (Font Awesome Free v6).
-fn search_icons(arguments: &Value) -> Result<Value, String> {
-    let raw_query = arguments.get("query").and_then(Value::as_str).unwrap_or_default().trim().to_lowercase();
-    let query = match raw_query.as_str() {
-        "avatar" | "avatars" | "profile" | "account" | "person" | "people" | "member" => "user",
-        "trash" | "delete" | "remove" => "trash",
-        "edit" | "write" => "pen",
-        "search" | "find" => "magnifying-glass",
-        other => other,
-    };
-    let catalog = [
-        "fa6-solid:house",
-        "fa6-solid:user",
-        "fa6-solid:circle-user",
-        "fa6-solid:user-group",
-        "fa6-solid:gear",
-        "fa6-solid:magnifying-glass",
-        "fa6-solid:star",
-        "fa6-solid:heart",
-        "fa6-solid:bell",
-        "fa6-solid:check",
-        "fa6-solid:xmark",
-        "fa6-solid:plus",
-        "fa6-solid:minus",
-        "fa6-solid:arrow-down",
-        "fa6-solid:arrow-right",
-        "fa6-solid:arrow-left",
-        "fa6-solid:arrow-up",
-        "fa6-solid:pen",
-        "fa6-solid:trash",
-        "fa6-solid:envelope",
-        "fa6-solid:calendar",
-        "fa6-solid:cart-shopping",
-        "fa6-solid:credit-card",
-        "fa6-solid:lock",
-        "fa6-solid:globe",
-        "fa6-solid:shapes",
-        "fa6-solid:paperclip",
-        "fa6-solid:share",
-        "fa6-solid:download",
-        "fa6-solid:folder",
-        "fa6-regular:heart",
-        "fa6-regular:star",
-        "fa6-regular:user",
-        "fa6-regular:circle-user",
-        "fa6-regular:envelope",
-        "fa6-regular:calendar",
-        "fa6-regular:comment",
-        "fa6-regular:bookmark",
-        "fa6-regular:circle-check",
-        "fa6-regular:clock",
-        "fa6-regular:bell",
-        "fa6-brands:github",
-        "fa6-brands:google",
-        "fa6-brands:twitter",
-        "fa6-brands:facebook",
-        "fa6-brands:apple",
-        "fa6-brands:figma",
-        "fa6-brands:discord",
-        "fa6-brands:linkedin",
-        "fa6-brands:youtube",
-    ];
-    let matched: Vec<&str> = if query.is_empty() { catalog.to_vec() } else { catalog.into_iter().filter(|id| id.contains(query)).collect() };
-    Ok(json!(matched))
+/// Map common icon search keywords to canonical Font Awesome v6 slugs.
+fn icon_query_terms(raw_query: &str) -> Vec<&'static str> {
+    match raw_query {
+        "avatar" | "avatars" | "profile" | "account" => vec!["user", "circle-user"],
+        "person" | "people" | "member" => vec!["user", "user-group"],
+        "charge" | "charging" | "charging station" | "ev" | "electric" => {
+            vec!["charging-station", "bolt", "plug", "battery"]
+        }
+        "battery" => vec!["battery"],
+        "range" | "speed" | "speedometer" | "odometer" => vec!["gauge"],
+        "power" | "flash" | "lightning" | "energy" => vec!["bolt"],
+        "location" | "pin" | "gps" | "navigation" => vec!["location", "map"],
+        "car" | "vehicle" | "suv" | "auto" => vec!["car"],
+        "settings" | "preferences" | "config" => vec!["gear", "sliders"],
+        "trash" | "delete" | "remove" => vec!["trash"],
+        "edit" | "write" => vec!["pen"],
+        "search" | "find" => vec!["magnifying-glass"],
+        "close" | "cancel" => vec!["xmark"],
+        _ => Vec::new(),
+    }
 }
 
-/// Insert an icon as a vector node onto the canvas with context-aware placement.
+/// Search all Font Awesome Free (v6) vector icons by keyword.
+fn search_icons(arguments: &Value) -> Result<Value, String> {
+    use crate::extensions::fa6_icons::FA6_ICONS;
+
+    let raw_query = arguments.get("query").and_then(Value::as_str).unwrap_or_default().trim().to_lowercase();
+    let mut terms = icon_query_terms(&raw_query);
+    if terms.is_empty() && !raw_query.is_empty() {
+        terms.push(raw_query.as_str());
+    }
+
+    if terms.is_empty() {
+        let curated: Vec<&str> = FA6_ICONS.iter().take(24).map(|i| i.id).collect();
+        return Ok(json!(curated));
+    }
+
+    let mut exact = Vec::new();
+    let mut prefix = Vec::new();
+    let mut partial = Vec::new();
+    for icon in FA6_ICONS {
+        let id_lower = icon.id;
+        let name_lower = icon.name;
+        if terms.iter().any(|t| name_lower == *t || id_lower == *t) {
+            exact.push(icon.id);
+        } else if terms.iter().any(|t| name_lower.starts_with(t)) {
+            prefix.push(icon.id);
+        } else if terms.iter().any(|t| id_lower.contains(t) || name_lower.contains(t)) {
+            partial.push(icon.id);
+        }
+    }
+
+    exact.extend(prefix);
+    exact.extend(partial);
+    exact.truncate(24);
+    Ok(json!(exact))
+}
+
+/// Resolve an icon identifier or short name in the bundled Font Awesome Free (v6) catalog.
+fn find_fa6_icon(icon_id: &str) -> Option<&'static crate::extensions::fa6_icons::FaIconDef> {
+    use crate::extensions::fa6_icons::FA6_ICONS;
+
+    let norm = icon_id.trim().to_ascii_lowercase();
+    if norm.is_empty() {
+        return None;
+    }
+    if let Some(found) = FA6_ICONS.iter().find(|i| i.id.eq_ignore_ascii_case(&norm)) {
+        return Some(found);
+    }
+    let slug = norm.split_once(':').map(|(_, s)| s).unwrap_or(&norm);
+    FA6_ICONS
+        .iter()
+        .find(|i| i.id.starts_with("fa6-solid:") && i.name.eq_ignore_ascii_case(slug))
+        .or_else(|| FA6_ICONS.iter().find(|i| i.name.eq_ignore_ascii_case(slug)))
+}
+
+/// Sanitize a CSS/hex fill colour string before embedding inside generated SVG XML.
+fn sanitize_svg_color(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || !trimmed.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'#' | b',' | b'(' | b')' | b'.' | b' ' | b'%')) {
+        "#000000".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+/// Insert an icon as a real SVG vector node onto the canvas with context-aware placement.
 fn add_icon_to_canvas(s: &mut crate::Session, arguments: &Value) -> Result<Value, String> {
     let icon_id =
         arguments.get("icon_id").or_else(|| arguments.get("icon")).or_else(|| arguments.get("name")).and_then(Value::as_str).unwrap_or_default();
     if icon_id.is_empty() {
         return Err("`icon_id` is required".into());
     }
+    let Some(icon) = find_fa6_icon(icon_id) else {
+        let query = icon_id.split_once(':').map(|(_, slug)| slug).unwrap_or(icon_id).replace('-', " ");
+        let suggestions = search_icons(&json!({"query": query})).unwrap_or_else(|_| json!([]));
+        return Err(format!("unknown icon `{icon_id}`. Call `search_icons` first (closest matches: {suggestions})"));
+    };
+
     let parent = arguments
         .get("parent_frame_id")
         .or_else(|| arguments.get("parent"))
@@ -718,31 +744,51 @@ fn add_icon_to_canvas(s: &mut crate::Session, arguments: &Value) -> Result<Value
         }
     }
 
-    let size = arguments.get("size").and_then(Value::as_f64).unwrap_or(24.0);
-    let color = arguments.get("color").and_then(Value::as_str).unwrap_or("#000000");
+    let size = arguments.get("size").and_then(Value::as_f64).unwrap_or(24.0).clamp(4.0, 512.0);
+    let color = sanitize_svg_color(arguments.get("color").and_then(Value::as_str).unwrap_or("#000000"));
+    let svg_xml = format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {} 512\" width=\"{size}\" height=\"{size}\"><path fill=\"{color}\" d=\"{}\"/></svg>",
+        icon.width, icon.d
+    );
+    use base64::Engine as _;
+    let b64 = base64::engine::general_purpose::STANDARD.encode(svg_xml.as_bytes());
+    let layer_name = format!("Icon / {}.svg", icon.id);
 
-    let mut create_params = json!({
-        "type": "frame",
-        "name": format!("Icon / {icon_id}"),
-        "x": x,
-        "y": y,
-        "width": size,
-        "height": size,
-        "props": {
-            "fills": [{"type": "solid", "color": format!("{color}18")}],
-            "cornerRadius": 4.0,
-        }
-    });
+    let imported_id = if let Some(p) = parent {
+        let batch_out = s
+            .execute_as(
+                Some("AI"),
+                "command.batch",
+                &json!({
+                    "commands": [
+                        {
+                            "command": "file.import",
+                            "params": {"name": layer_name, "data": b64, "x": x, "y": y}
+                        },
+                        {
+                            "command": "node.reparent",
+                            "params": {"ids": [{"$step": 0}], "parent": p}
+                        },
+                        {
+                            "command": "node.set",
+                            "params": {"ids": [{"$step": 0}], "props": {"x": x, "y": y}}
+                        }
+                    ]
+                }),
+            )
+            .map_err(|e| e.to_string())?;
+        batch_out.get(0).and_then(|step| step.get("id")).cloned().ok_or("icon import did not return an id")?
+    } else {
+        let out = s.execute_as(Some("AI"), "file.import", &json!({"name": layer_name, "data": b64, "x": x, "y": y})).map_err(|e| e.to_string())?;
+        out.get("id").cloned().ok_or("icon import did not return an id")?
+    };
 
-    if let (Some(p), Some(obj)) = (parent, create_params.as_object_mut()) {
-        obj.insert("parent".into(), json!(p));
-    }
-
-    let out = s.execute_as(Some("AI"), "node.create", &create_params).map_err(|e| e.to_string())?;
     Ok(json!({
-        "id": out.get("id"),
-        "icon_id": icon_id,
+        "id": imported_id,
+        "icon_id": icon.id,
         "status": "inserted",
+        "kind": "vector",
+        "size": size,
         "x": x,
         "y": y
     }))
@@ -2058,8 +2104,12 @@ mod tests {
         let results = search.run(&mut s, &json!({"query": "star"})).expect("search runs");
         let list = results.as_array().expect("array of icons");
         assert!(list.iter().any(|v| v.as_str() == Some("fa6-solid:star")));
+        let bolt_results = search.run(&mut s, &json!({"query": "bolt"})).expect("bolt search runs");
+        assert!(bolt_results.as_array().expect("array").iter().any(|v| v.as_str() == Some("fa6-solid:bolt")));
+        let battery_results = search.run(&mut s, &json!({"query": "battery"})).expect("battery search runs");
+        assert!(!battery_results.as_array().expect("array").is_empty(), "battery search finds FA6 battery icons");
 
-        // 2. Add icon tool
+        // 2. Add icon tool places a real vector SVG hierarchy under the target parent frame
         let add = table().iter().find(|t| t.name == "add_icon_to_canvas").expect("add_icon_to_canvas tool");
         let inserted = add
             .run(
@@ -2068,12 +2118,20 @@ mod tests {
                     "icon_id": "fa6-solid:star",
                     "parent_frame_id": frame_id,
                     "layout_position": "top-right",
-                    "color": "#bfbcfc"
+                    "size": 24,
+                    "color": "#0A84FF"
                 }),
             )
             .expect("insert runs");
         assert!(inserted.get("id").is_some());
         assert_eq!(inserted["icon_id"], "fa6-solid:star");
+        assert_eq!(inserted["kind"], "vector");
+        let icon_node_id = crate::params::id_of(&inserted["id"]).expect("inserted node id");
+        let doc = s.doc().expect("doc");
+        let parent_node = doc.node(figcraft_doc::NodeId(frame_id as u64)).expect("parent");
+        assert!(parent_node.children.contains(&icon_node_id), "icon reparented into frame");
+        let has_vector = doc.subtree(icon_node_id).into_iter().filter_map(|id| doc.node(id)).any(|n| n.kind.type_name() == "VECTOR");
+        assert!(has_vector, "inserted icon must contain real VECTOR geometry, not an empty box");
     }
 
     #[test]

@@ -389,7 +389,13 @@ pub fn specs() -> Vec<CommandSpec> {
             chat_model
         ),
         spec!("ai.mcp.connections", "List MCP connections", "{} → {connections: [{id, name, url, enabled, authentication}]}", false, mcp_list),
-        spec!("ai.mcp.add", "Add an MCP connection", "{name, url, bearer? (whether the server wants a token), enabled?} → {id}", false, mcp_add),
+        spec!(
+            "ai.mcp.add",
+            "Add an MCP connection",
+            "{name, url, bearer? (whether the server wants a token), token? (bearer token when bearer is true), enabled?} → {id}",
+            false,
+            mcp_add
+        ),
         spec!("ai.mcp.update", "Update an MCP connection", "{id, name?, url?, bearer?, enabled?}", false, mcp_update),
         spec!("ai.mcp.remove", "Remove an MCP connection", "{id}", false, mcp_remove),
         spec!("ai.mcp.credential.set", "Set an MCP connection's bearer token", "{profileId, value} → {status}", false, mcp_credential_set),
@@ -1047,9 +1053,16 @@ fn mcp_add(s: &mut Session, p: &Value) -> Result<Value> {
         id: id.clone(),
         name,
         url,
-        authentication,
+        authentication: authentication.clone(),
         enabled: boolean(p, "enabled").unwrap_or(true),
     });
+    if authentication == figcraft_ai::mcp::MCPAuthentication::Bearer
+        && let Some(token) = string(p, "token").filter(|v| !v.trim().is_empty())
+        && let Some(store) = s.credentials.as_mut()
+    {
+        let reference = figcraft_ai::credentials::CredentialRef::mcp_token(&id);
+        store.write(&reference, token.trim()).map_err(|e| bad(cmd, e.to_string()))?;
+    }
     s.prefs_unsaved = true;
     Ok(json!({"id": id}))
 }

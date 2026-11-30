@@ -124,6 +124,8 @@ pub struct Editor {
     pub mcp_name: String,
     pub mcp_url: String,
     pub mcp_bearer: bool,
+    pub mcp_token: String,
+    pub mcp_token_drafts: std::collections::BTreeMap<String, String>,
     /// A stock photo key being typed.
     pub pexels_draft: String,
     /// Media keys being typed, by integration.
@@ -893,11 +895,20 @@ fn automation_tab(app: &mut FigApp, ui: &mut Ui, editor: &mut Editor, ran: &mut 
             }
             ui.label(text_secondary(t, &connection.url));
             let bearer = connection.authentication == figcraft_ai::mcp::MCPAuthentication::Bearer;
-            if widgets::button(ui, if bearer { tr("Token saved") } else { tr("No token") }, false, !bearer && false).clicked() {
-                // The token goes to the store like any key.
-                ran.push(("ai.mcp.credential.set".into(), serde_json::json!({"profileId": connection.id, "value": ""})));
+            if bearer {
+                let draft = editor.mcp_token_drafts.get(&connection.id).cloned().unwrap_or_default();
+                if let Some(next) = widgets::text_field(ui, egui::Id::unique(("ai_mcp_tok", &connection.id)), &draft, 110.0, tr("Bearer token")) {
+                    editor.mcp_token_drafts.insert(connection.id.clone(), next);
+                }
+                let can_save = !draft.trim().is_empty();
+                if widgets::button(ui, tr("Save token"), false, can_save).clicked() {
+                    ran.push(("ai.mcp.credential.set".into(), serde_json::json!({"profileId": connection.id, "value": draft.trim()})));
+                    editor.mcp_token_drafts.remove(&connection.id);
+                }
+            } else {
+                ui.label(text_secondary(t, tr("No token")));
             }
-            if widgets::button(ui, tr("Remove"), false, false).clicked() {
+            if widgets::button(ui, tr("Remove"), false, true).clicked() {
                 ran.push(("ai.mcp.remove".into(), serde_json::json!({"id": connection.id})));
             }
         });
@@ -917,15 +928,27 @@ fn automation_tab(app: &mut FigApp, ui: &mut Ui, editor: &mut Editor, ran: &mut 
             editor.mcp_bearer = !editor.mcp_bearer;
             return;
         }
+        if editor.mcp_bearer
+            && let Some(tok) = widgets::text_field(ui, egui::Id::unique("ai_mcp_new_tok"), &editor.mcp_token, 110.0, tr("Token"))
+        {
+            editor.mcp_token = tok;
+            return;
+        }
         let ready = !editor.mcp_name.trim().is_empty() && !editor.mcp_url.trim().is_empty();
         if widgets::button(ui, tr("Add connection"), false, ready).clicked() {
-            ran.push((
-                "ai.mcp.add".into(),
-                serde_json::json!({"name": editor.mcp_name.trim(), "url": editor.mcp_url.trim(), "bearer": editor.mcp_bearer}),
-            ));
+            let mut params = serde_json::json!({
+                "name": editor.mcp_name.trim(),
+                "url": editor.mcp_url.trim(),
+                "bearer": editor.mcp_bearer
+            });
+            if editor.mcp_bearer && !editor.mcp_token.trim().is_empty() {
+                params["token"] = serde_json::json!(editor.mcp_token.trim());
+            }
+            ran.push(("ai.mcp.add".into(), params));
             editor.mcp_name.clear();
             editor.mcp_url.clear();
             editor.mcp_bearer = false;
+            editor.mcp_token.clear();
         }
     });
 
