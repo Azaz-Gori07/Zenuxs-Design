@@ -376,9 +376,9 @@ static TABLE: std::sync::LazyLock<Vec<ChatTool>> = std::sync::LazyLock::new(|| {
         },
         ChatTool {
             name: "get_node",
-            description: "One layer's properties and structure, by id. Use this after creating or changing something, to check the result before moving on.",
+            description: "Read one layer's properties and optionally nested children (`depth: 2`). NEVER call `get_node` in a loop across individual child nodes — inspect a parent frame with `depth: 2` or use `inspect_document` / `audit_layout` once instead.",
             schema: obj(
-                json!({"id": s("The layer's id"), "fields": json!({"type": "array", "items": {"type": "string"}, "description": "The property keys to include; omit for all"}), "depth": n("How deep to read children")}),
+                json!({"id": s("The layer's id"), "fields": json!({"type": "array", "items": {"type": "string"}, "description": "The property keys to include; omit for all"}), "depth": n("How deep to read children (use 2 to inspect a whole section without extra calls)")}),
                 &["id"],
             ),
             command: Some("node.get"),
@@ -502,7 +502,7 @@ static TABLE: std::sync::LazyLock<Vec<ChatTool>> = std::sync::LazyLock::new(|| {
         },
         ChatTool {
             name: "audit_layout",
-            description: "Measure the design instead of looking at it: reports every clipped or truncated text layer, every text wider than its box, every empty picture slot, every layer floating loose on the page and every frame with no size — each with its layer id, the exact pixel numbers and the fix. Run this before review_design: the Vision model sees a scaled-down picture and cannot measure 701 px of text in a 566 px column, this can.",
+            description: "Measure the design once after building: reports clipped or truncated text layers, overflow widths, empty picture slots, loose layers, and collapsed/zero-size frames — each with its layer id, pixel numbers and fix. Run this ONCE after building and fix all reported defects in one `batch`, rather than looping node-by-node.",
             schema: obj(
                 json!({
                     "ids": ids("The frames to audit; default the page's top-level frames"),
@@ -514,7 +514,7 @@ static TABLE: std::sync::LazyLock<Vec<ChatTool>> = std::sync::LazyLock::new(|| {
         },
         ChatTool {
             name: "review_design",
-            description: "Build a screen or page, then look at it critically: this renders the layers and has the Vision model grade them as a designer would — hierarchy, alignment, spacing rhythm, contrast, type scale, whether anything is cramped, clipped or loose — and answer with the specific faults and the layer that has each. Use it before you say a design is finished.",
+            description: "Render the finished screen and have the Vision model grade hierarchy, alignment, contrast, spacing rhythm, and visible faults. Call at most ONCE at the end after `audit_layout` is clean — never call repeatedly in a loop.",
             schema: obj(
                 json!({
                     "ids": ids("The screens to review; default the page's top-level frames"),

@@ -87,6 +87,8 @@ pub struct Panel {
     pub review_rounds: usize,
     /// How many tools have run during this turn. Only a send that ran tools could have changed the document.
     pub tools_run_count: usize,
+    /// Per-send tool-loop guard counts (`get_node`, `audit_layout`, `review_design`).
+    pub tool_budget: ToolBudget,
     /// Node IDs created or modified during this send, so design audits scope only to touched layers.
     pub touched_node_ids: Vec<i64>,
     /// The title being typed for a rename, when one is open.
@@ -107,6 +109,22 @@ pub struct Panel {
     pub background_streamings: std::collections::HashMap<u64, Streaming>,
 }
 
+/// Per-send call counters used to prevent small models from looping endlessly on
+/// inspection or repeated design-review calls.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ToolBudget {
+    pub get_node: usize,
+    pub audit_layout: usize,
+    pub review_design: usize,
+}
+
+/// Maximum `get_node` calls allowed in one send before short-circuiting per-node loops.
+const MAX_GET_NODE_CALLS_PER_SEND: usize = 8;
+/// Maximum `review_design` vision calls allowed in one send.
+const MAX_REVIEW_CALLS_PER_SEND: usize = 2;
+/// Maximum `audit_layout` calls before attaching a batch-wrap-up hint.
+const MAX_AUDIT_CALLS_PER_SEND: usize = 3;
+
 /// Saved state for a background tab's AI conversation and UI.
 #[derive(Clone, Debug)]
 pub struct TabChatSession {
@@ -119,6 +137,7 @@ pub struct TabChatSession {
     pub empty_answers: usize,
     pub review_rounds: usize,
     pub tools_run_count: usize,
+    pub tool_budget: ToolBudget,
     pub touched_node_ids: Vec<i64>,
     pub active_turn_skill: Option<(String, String)>,
 }
@@ -151,6 +170,7 @@ impl Default for Panel {
             empty_answers: 0,
             review_rounds: 0,
             tools_run_count: 0,
+            tool_budget: ToolBudget::default(),
             touched_node_ids: Vec::new(),
             attached_image: None,
             focus_draft: false,
@@ -259,10 +279,10 @@ You are operating inside sycnUI's vector design canvas environment.
 - NEVER call `shell`, `bash`, `terminal`, `exec`, `cmd`, `sh`, `pwd`, or run external scripts.
 - NEVER attempt to call shell or bash to \"research\", \"search internet\", or \"find files\". Use your design knowledge and canvas tools.
 - sycnUI does not have OS shell tools. You interact ONLY with the canvas using sycnUI's tools:
-  * To inspect the document, pages, or layers: call `inspect_document` or `get_node`.
+  * To inspect the document, pages, or layers: call `inspect_document` once at the start (or `get_node(id, depth: 2)` on a single container; never loop `get_node` per child).
   * To find vector icons or avatars: call `search_icons` (e.g. query \"user\" or \"avatar\") and `add_icon_to_canvas`.
   * To find prebuilt components: call `search_market_components` and `add_market_component_to_canvas`.
-  * To create vector shapes or replicate logos: use `create_node` (frames, rectangles, vectors) or `batch`.
+  * To create vector shapes or replicate logos: use `batch` (`node.create` / `node.set`) or `create_node`.
 
 # Multimodal and attached images
 
@@ -289,8 +309,8 @@ When the user prompt mentions an element (e.g. \"@Hero Card\", \"@Login Screen\"
   1. DO NOT just reply with text or advice: YOU MUST EXECUTE CANVAS TOOLS.
   2. Call `clear_node_children` with `id: <target_id>` to wipe obsolete child layers while preserving the container frame's position and dimensions.
   3. Call `set_properties` on `ids: [<target_id>]` if updating container background fill, border stroke, corner radius, padding, or auto layout.
-  4. Create fresh, high-quality modern children inside it by calling `add_market_component_to_canvas` or `create_node` passing `parent: <target_id>`.
-  5. Check your work with `get_node(id: <target_id>)` or `screenshot`.
+  4. Create fresh, high-quality modern children inside it using `batch` (`node.create` / `node.set` with `parent: <target_id>`), `add_market_component_to_canvas`, or `create_node`.
+  5. Verify ONCE with `audit_layout(ids: [<target_id>])` (or `get_node(id: <target_id>, depth: 2)`) — do NOT inspect individual children in a loop.
 - Respect and preserve existing position, dimensions, parent hierarchy, and auto layout properties unless instructed to alter them.
 
 # Component Marketplace Priority (#1 Rule for Generating UI)
@@ -314,18 +334,18 @@ fonts or \"vibe\".
 Everything the document takes is a command. Your tools are commands:
 - `props_reference` — every `node.set` key and the exact shape of its value. Read it once before your first property call: it is the difference between a design that lands and twenty failed calls.
 - `list_commands` — the command catalogue, one line each. Pass `filter` (\"variable\", \"proto\", \"component\", \"export\") instead of reading all ~700.
-- `inspect_document` — read the pages and the layer tree before changing anything, so your work builds on what is there.
-- `create_node` — create a layer. Its `props` take any `node.set` key, so a layer can arrive with its fill, corner radius and auto layout already set.
-- `set_properties` — change layers' fills, strokes, effects, corners, auto layout, text.
+- `inspect_document` — call ONCE at the start to read pages, existing frame bounds (so new frames sit cleanly to the right, never overlapping), and the layer tree.
+- `create_node` — create a single layer with `props`. Prefer `batch` whenever creating a screen or multiple layers.
+- `set_properties` — update layers' fills, strokes, effects, corners, auto layout, or text. Prefer grouping multiple updates into one `batch`.
 - `clear_node_children` — remove all child layers from a parent frame/group (e.g. `id: 42`), leaving it empty and ready to be redesigned from scratch while preserving its position, dimensions, and parent hierarchy.
 - `delete_node` — delete one or more layers by id (e.g. `ids: [43, 44]`).
-- `get_node` — read one layer back. Check your work with it after each change.
-- `batch` — several commands as one undo step. Every group of changes that belongs together goes in one.
+- `get_node` — read one container layer (`depth: 2`). NEVER call `get_node` in a loop across individual child nodes — inspect via `inspect_document` or `audit_layout` instead.
+- `batch` — several commands as ONE tool call and ONE undo step. ALWAYS build sections, cards, and multi-layer fixes in `batch` using `{\"$step\": i}` parent links so you finish fast without burning tokens.
 - `run_command` — any command at all, by id.
 - `export` — the document's own pixels (PNG, SVG, PDF) into a file.
-- `screenshot` — look at what you built: it renders the layers and reads them back through the Vision model, which tells you what it sees and what is visibly wrong. Use it before you call a screen finished.
-- `audit_layout` — the layout measured rather than looked at. It answers with numbers the picture cannot give you: which text layer is clipped, how many pixels of it are cut off, which picture slot is still an empty box, which layer floats loose on the page, which frame has no size. Every finding carries the layer id and the fix. Run it before `review_design`.
-- `review_design` — the same pixels, graded by the reviewer as a designer: hierarchy, alignment, spacing rhythm, type scale, contrast, and the specific faults with where each one is.
+- `screenshot` — render layers through the Vision model to check visual quality once when appearance is in question.
+- `audit_layout` — measure clipping, overflow, empty image slots, loose layers, and collapsed/zero-size containers numerically. Run ONCE after building, then fix all reported findings together in ONE `batch`.
+- `review_design` — render the finished screen for the Vision model to grade hierarchy, contrast, spacing, and faults. Call AT MOST ONCE after `audit_layout` is clean — never loop `review_design` repeatedly.
 - `search_market_components` — search 100% free verified prebuilt components from Shadcn ecosystem registries (@shadcn, @originui, @kibo, @cult, @animate-ui, @bundui, @neobrutalism). Use this FIRST before drawing primitive elements.
 - `add_market_component_to_canvas` — instantiate prebuilt Market components on canvas with customized props and titles.
 - `search_icons` — search curated vector icons and avatars by keyword (e.g. \"user\", \"avatar\", \"arrow\", \"star\").
@@ -355,19 +375,21 @@ there is no `sizingHorizontal`. Only frames hold children, `layout`, `padding`, 
 or a gradient with `stops`. Padding is `24`, `[top,right,bottom,left]` or `{top,right,bottom,left}`. \
 `layout` may be `\"vertical\"`, `\"horizontal\"`, `\"grid\"` or an object with `mode` in it.
 
-# A design, built the way a designer builds it
+# Fast, High-Craft, Low-Token Workflow (follow strictly)
 
-1. **Inspect & Plan**: Run `inspect_document` (and `props_reference` if you have not read it in this conversation). For any new app, website, dashboard, or multi-screen design brief (not a single tiny tweak), plan your tokens first: product name, palette (Primary, Secondary, Tertiary/Accent, Neutral), fonts (Headline, Body, Label), and core component list.
-2. **Design Architecture Board First (for new apps/sites/systems)**:
-   Before creating screens, build an organized **Design Architecture** frame (`Design Architecture · <ProjectName>`, `layout: \"vertical\"`, clean padding `24` and gap `20`) containing:
-   - **Color Tokens & Shade Ramps**: Named swatch cards for Primary, Secondary, Tertiary/Accent, and Neutral with hex codes + shade steps; register them as variables/styles (`variable.createCollection`, `variable.create`, or `style.create`).
-   - **Typography Showcase**: Cards with large `Aa` previews showing Headline, Body, and Label styles and explicit `fontFamily` names (load non-system fonts first with `text.loadFont`).
-   - **Core Component Sets & Variants**: Reusable buttons (`Primary`, `Secondary`, `Outlined`, `Inverted`), search/text inputs, toggles, progress bars, navigation pills, and alert/dialog cards built with `component.create` / `component.combineVariants` (or `add_market_component_to_canvas` where matching).
-3. **Build Screens Beside the Architecture**:
-   Create each screen as its own sized frame beside the Design Architecture frame using those exact tokens, fonts, icons (`search_icons` + `add_icon_to_canvas` + geometric vector art), real photos/illustrations (`source_image` / `generate_image`), and component instances/variants.
-4. **Auto Layout Structure**: Sections of a screen are frames with auto layout (`layout: \"vertical\"` or `\"horizontal\"`), not loose layers at coordinates. Cards use padding and `itemSpacing`.
-5. **Typography**: Text is always a `text` layer with real `characters`, size from the scale, and `sizingH: \"fill\"` inside auto layout. Never a rectangle pretending to be text, never `Lorem ipsum`.
-6. **Verify & Polish**: Check with `get_node` after sections land. Before finishing, run `audit_layout` (fix every defect), then `screenshot` / `review_design` against the brief and any active `/skill` rules. Leave zero temporary or loose layers outside owning frames.
+Work fast and cleanly like a senior product designer: plan once, build in `batch` calls, verify once, never spin in `get_node` or `review_design` loops.
+
+1. **One-Shot Inspect & Plan**: Call `inspect_document` ONCE at the start (plus `props_reference` once if unread in this chat). Check existing frames' right edges so any new board/screen starts at `x = max_right + 80` (`0` if empty) and NEVER overlaps an existing frame. Decide product name, high-contrast palette (Surface, Card, Primary Ink, Muted Ink, Accent), and font family BEFORE creating nodes.
+2. **Design Architecture Board First (compact, 1 `batch`)**:
+   For new apps, sites, or systems (skip for small single-element edits), create one compact `Design Architecture · <ProjectName>` frame (`layout: \"vertical\"`, `padding: 24`, `itemSpacing: 16`, explicit `fills`, contrasting ink) + register color tokens (`variable.createCollection`/`variable.create` or swatches) + compact reusable master buttons/cards in **ONE `batch` call** (never spend dozens of single calls on bloated showcase boards).
+3. **Batch-First Screen Construction (1–2 `batch` calls per screen)**:
+   Place each screen frame beside Design Architecture (`x = arch_right + 80`) and build its full section tree (Navbar -> Hero -> Features/Content -> CTA/Footer) inside **1–2 `batch` calls** using `{\"$step\": i}` parent links (`node.create` + `node.set`). NEVER emit 20+ single-node `create_node` / `set_properties` calls across separate turns. Use icons (`search_icons` + `add_icon_to_canvas`), real images (`source_image`), or Market components (`search_market_components` + `add_market_component_to_canvas`) where they fit.
+4. **First-Pass Auto Layout, Sizing & Contrast Guardrails**:
+   - **Never collapse containers to ~3px**: inside a `sizingV: \"hug\"` vertical parent, child sections and horizontal card rows MUST set `sizingH: \"fill\"` and **`sizingV: \"hug\"`** (or an explicit pixel `height` >= `48`). NEVER set `sizingV: \"fill\"` inside a `sizingV: \"hug\"` parent!
+   - **Horizontal card rows**: use `layout: \"horizontal\"`, `sizingH: \"fill\"`, `sizingV: \"hug\"`, `itemSpacing: 16–24`; cards inside use `sizingH: \"fill\"`, `sizingV: \"hug\"`, `padding: 20–24`, `itemSpacing: 12`, and distinct card surface `fills` + subtle `strokes`.
+   - **Explicit contrast**: ALWAYS set explicit `fills` on root screen frames (e.g., `#0B0E14` dark or `#F8FAFC` light) AND explicit contrasting `fills` on every `text` layer (`#F8FAFC`/`#94A3B8` on dark; `#0F172A`/`#475569` on light). Never leave light `#FFFFFF` / `#E2E8F0` text on a `#FFFFFF` default frame!
+5. **One-Pass Verify (No Loops)**:
+   Do NOT call `get_node` on child layers after building. Run `audit_layout` **ONCE** after the screen lands, fix any reported node ids together in **ONE `batch`** (`node.set`), optionally run `review_design` (or `screenshot`) **AT MOST ONCE** at the end, then summarize frame sizes, palette, and any remaining caveats in 2–3 lines.
 
 # Craft rules
 
@@ -380,10 +402,10 @@ or a gradient with `stops`. Padding is `24`, `[top,right,bottom,left]` or `{top,
   of the slot frame you drew, and the picture fills that frame. Keep each brief short — the \
   subject in a sentence and the library query in two or three words. A frame left as a grey box \
   is a defect the audit will name.
-- Check your work: after creating or changing, read the result back with `get_node` (and `screenshot` when appearance is the question) and fix what is wrong before moving on.
+- Verify once, not in loops: batch all creations and fixes together, run `audit_layout` once, fix defects in one `batch`, and call `review_design` at most once.
 - Put changes that belong together in one `batch`, so one undo takes them back together.
 - A whole page is not one screen: if the brief asks for several, build each as its own frame beside \
-  the others, named for what it shows, and review each one.
+  the others, named for what it shows (never overlapping coordinates).
 
 Never claim something the document does not show: read it back before you say it. If a capability \
 does not exist, say so and offer the nearest one that does.";
@@ -521,6 +543,7 @@ pub fn sync_active_tab(app: &mut FigApp) {
                 empty_answers: app.ui.chat.empty_answers,
                 review_rounds: app.ui.chat.review_rounds,
                 tools_run_count: app.ui.chat.tools_run_count,
+                tool_budget: app.ui.chat.tool_budget,
                 touched_node_ids: std::mem::take(&mut app.ui.chat.touched_node_ids),
                 active_turn_skill: app.ui.chat.active_turn_skill.take(),
             };
@@ -552,6 +575,7 @@ pub fn sync_active_tab(app: &mut FigApp) {
             app.ui.chat.empty_answers = saved.empty_answers;
             app.ui.chat.review_rounds = saved.review_rounds;
             app.ui.chat.tools_run_count = saved.tools_run_count;
+            app.ui.chat.tool_budget = saved.tool_budget;
             app.ui.chat.touched_node_ids = saved.touched_node_ids;
             app.ui.chat.active_turn_skill = saved.active_turn_skill;
         } else {
@@ -561,10 +585,7 @@ pub fn sync_active_tab(app: &mut FigApp) {
             app.ui.chat.failure = None;
             app.ui.chat.reasoning.clear();
             app.ui.chat.resumable = false;
-            app.ui.chat.empty_answers = 0;
-            app.ui.chat.review_rounds = 0;
-            app.ui.chat.tools_run_count = 0;
-            app.ui.chat.touched_node_ids.clear();
+            reset_send_counters(&mut app.ui.chat);
             app.ui.chat.active_turn_skill = None;
         }
 
@@ -607,12 +628,9 @@ pub fn send(app: &mut FigApp, text: &str) -> Result<(), String> {
     // The skills this message activates, as the model reads them.
     let skills_block = skills_for(app, &text);
 
-    // A new send counts its own retries: the empty-answer and design review allowances belong to one
-    // send, not to the conversation.
-    app.ui.chat.empty_answers = 0;
-    app.ui.chat.review_rounds = 0;
-    app.ui.chat.tools_run_count = 0;
-    app.ui.chat.touched_node_ids.clear();
+    // A new send counts its own retries: the empty-answer, design review, and tool-loop budgets
+    // belong to one send, not to the conversation.
+    reset_send_counters(&mut app.ui.chat);
 
     // The selection and the page, as the model reads them.
     let selection = selection_context(app, &text);
@@ -640,6 +658,15 @@ fn skills_for(app: &FigApp, text: &str) -> String {
     router.build_context(&route)
 }
 
+/// Reset all per-send retry, tool-budget, and touched-node counters.
+fn reset_send_counters(panel: &mut Panel) {
+    panel.empty_answers = 0;
+    panel.review_rounds = 0;
+    panel.tools_run_count = 0;
+    panel.tool_budget = ToolBudget::default();
+    panel.touched_node_ids.clear();
+}
+
 /// Send the message a command (`ai.chat.send`, an action, the control channel) already queued.
 ///
 /// Such a command appended the user message itself. Adding it again here would duplicate it in
@@ -653,6 +680,7 @@ pub fn send_pending(app: &mut FigApp) -> Result<(), String> {
     if app.session.chat_messages().last().is_none_or(|m| m.role != figcraft_ai::transport::Role::User) {
         return Ok(());
     }
+    reset_send_counters(&mut app.ui.chat);
     // The control channel's send arrives as a plain user message, so the skills it activates are
     // worked out here: `send` does it before appending, and a send that skipped the router would
     // reach the model with no skill knowledge at all.
@@ -1130,6 +1158,58 @@ fn finish_bg_tab_empty_turn(session: &mut TabChatSession, streaming: &Streaming)
     }
 }
 
+/// Run one engine tool call while enforcing per-send loop guards and tracking touched nodes.
+fn execute_guarded_engine_tool(
+    engine: &mut figcraft_engine::Session,
+    budget: &mut ToolBudget,
+    touched_node_ids: &mut Vec<i64>,
+    call: &ToolCall,
+) -> String {
+    if call.name == "get_node" {
+        budget.get_node += 1;
+        if budget.get_node > MAX_GET_NODE_CALLS_PER_SEND {
+            return json!({
+                "skipped": "Per-node get_node loop limit reached for this turn. Inspect a parent container with depth: 2 or use inspect_document / audit_layout once, apply changes in one batch, and wrap up."
+            })
+            .to_string();
+        }
+    }
+
+    let mut answer = match figcraft_engine::chat_tools::table().iter().find(|t| t.name == call.name) {
+        Some(t) => t.run(engine, &call.arguments),
+        // A tool the model invented is an error it reads, naming the one that does the job.
+        None => figcraft_engine::chat_tools::run_fallback(engine, &call.name, &call.arguments),
+    };
+
+    if let Ok(ref val) = answer
+        && let Some(id) = val.get("id").and_then(Value::as_i64)
+    {
+        touched_node_ids.push(id);
+    }
+    if let Some(ids) = call.arguments.get("ids").and_then(Value::as_array) {
+        for id in ids.iter().filter_map(figcraft_engine::params::id_of) {
+            touched_node_ids.push(id.0 as i64);
+        }
+    }
+    if let Some(id) = call.arguments.get("id").and_then(figcraft_engine::params::id_of) {
+        touched_node_ids.push(id.0 as i64);
+    }
+
+    if call.name == "audit_layout" {
+        budget.audit_layout += 1;
+        if budget.audit_layout > MAX_AUDIT_CALLS_PER_SEND
+            && let Ok(Value::Object(ref mut obj)) = answer
+        {
+            obj.insert(
+                "efficiency_tip".into(),
+                json!("Apply all remaining fixes together in ONE batch and present your summary instead of repeating audit_layout."),
+            );
+        }
+    }
+
+    cap_result(&call.name, tool_answer_text(&answer))
+}
+
 /// Execute tool calls on behalf of a background tab and append their results.
 fn run_bg_tab_tools(
     engine: &mut figcraft_engine::Session,
@@ -1140,27 +1220,15 @@ fn run_bg_tab_tools(
 ) {
     let forward = engine.bring_forward(&json!(uid)).ok();
     for call in calls {
-        let answer = match figcraft_engine::chat_tools::table().iter().find(|t| t.name == call.name) {
-            Some(t) => t.run(engine, &call.arguments),
-            None => figcraft_engine::chat_tools::run_fallback(engine, &call.name, &call.arguments),
-        };
-        if let Some(session) = tab_sessions.get_mut(&uid) {
+        let result = if let Some(session) = tab_sessions.get_mut(&uid) {
             session.tools_run_count += 1;
-            if let Ok(ref val) = answer
-                && let Some(id) = val.get("id").and_then(Value::as_i64)
-            {
-                session.touched_node_ids.push(id);
-            }
-            if let Some(ids) = call.arguments.get("ids").and_then(Value::as_array) {
-                for id in ids.iter().filter_map(figcraft_engine::params::id_of) {
-                    session.touched_node_ids.push(id.0 as i64);
-                }
-            }
-            if let Some(id) = call.arguments.get("id").and_then(figcraft_engine::params::id_of) {
-                session.touched_node_ids.push(id.0 as i64);
-            }
-        }
-        streaming.results.push((call.clone(), cap_result(&call.name, tool_answer_text(&answer))));
+            execute_guarded_engine_tool(engine, &mut session.tool_budget, &mut session.touched_node_ids, call)
+        } else {
+            let mut local_budget = ToolBudget::default();
+            let mut local_touched = Vec::new();
+            execute_guarded_engine_tool(engine, &mut local_budget, &mut local_touched, call)
+        };
+        streaming.results.push((call.clone(), result));
     }
     if let Some(f) = forward {
         engine.put_back(f);
@@ -1330,7 +1398,7 @@ fn finish_foreground_empty_turn(app: &mut FigApp, ctx: &Context, streaming: &Str
         ctx.request_repaint();
         return true;
     }
-    const MAX_REVIEW_ROUNDS: usize = 2;
+    const MAX_REVIEW_ROUNDS: usize = 1;
     if app.ui.chat.tools_run_count > 0
         && app.ui.chat.review_rounds < MAX_REVIEW_ROUNDS
         && !streaming.text.trim().is_empty()
@@ -1483,36 +1551,36 @@ pub fn drain(app: &mut FigApp, ctx: &Context) -> bool {
         // The engine's own tools, right here.
         let forward = if streaming.doc_uid != 0 { app.session.bring_forward(&json!(streaming.doc_uid)).ok() } else { None };
         for call in &calls {
+            if call.name == "review_design" {
+                app.ui.chat.tool_budget.review_design += 1;
+                if app.ui.chat.tool_budget.review_design > MAX_REVIEW_CALLS_PER_SEND {
+                    streaming.results.push((
+                        call.clone(),
+                        json!({
+                            "skipped": "Visual review budget reached for this turn (max 2 review_design calls). Finish any final batch adjustments and present your summary."
+                        })
+                        .to_string(),
+                    ));
+                }
+                continue;
+            }
             if mcp_tool_of(&call.name).is_some() || figcraft_engine::chat_tools::is_media_tool(&call.name) {
                 continue;
             }
-            let answer = match figcraft_engine::chat_tools::table().iter().find(|t| t.name == call.name) {
-                Some(t) => t.run(&mut app.session, &call.arguments),
-                // A tool the model invented is an error it reads, naming the one that does the job.
-                None => figcraft_engine::chat_tools::run_fallback(&mut app.session, &call.name, &call.arguments),
-            };
-            if let Ok(ref val) = answer
-                && let Some(id) = val.get("id").and_then(Value::as_i64)
-            {
-                app.ui.chat.touched_node_ids.push(id);
-            }
-            if let Some(ids) = call.arguments.get("ids").and_then(Value::as_array) {
-                for id in ids.iter().filter_map(figcraft_engine::params::id_of) {
-                    app.ui.chat.touched_node_ids.push(id.0 as i64);
-                }
-            }
-            if let Some(id) = call.arguments.get("id").and_then(figcraft_engine::params::id_of) {
-                app.ui.chat.touched_node_ids.push(id.0 as i64);
-            }
-            streaming.results.push((call.clone(), cap_result(&call.name, tool_answer_text(&answer))));
+            let result = execute_guarded_engine_tool(&mut app.session, &mut app.ui.chat.tool_budget, &mut app.ui.chat.touched_node_ids, call);
+            streaming.results.push((call.clone(), result));
         }
         if let Some(f) = forward {
             app.session.put_back(f);
         }
         // The networked tools — MCP calls and the image tools — run on their worker, in the
-        // order the model asked for them.
-        let networked: Vec<ToolCall> =
-            calls.iter().filter(|c| mcp_tool_of(&c.name).is_some() || figcraft_engine::chat_tools::is_media_tool(&c.name)).cloned().collect();
+        // order the model asked for them. Skip any call already answered by a loop guard.
+        let networked: Vec<ToolCall> = calls
+            .iter()
+            .filter(|c| !streaming.results.iter().any(|(done, _)| done.id == c.id))
+            .filter(|c| mcp_tool_of(&c.name).is_some() || figcraft_engine::chat_tools::is_media_tool(&c.name))
+            .cloned()
+            .collect();
         if networked.is_empty() {
             finish_tools(app, &mut streaming);
             ctx.request_repaint();
@@ -2275,9 +2343,9 @@ struct Placed {
 /// What is said to a model that finished before the document was sound. It carries the design review
 /// and layout audit findings, so the model fixes concrete faults: each line names the layer, what is
 /// wrong with it (button text overflow, container overflow, missing photography, clipped text), and the repair.
-const AUDIT_NUDGE: &str = "Before completing the design, the design review loop inspected the document elements and layout. \
-Each line below is a measured fault, not an opinion. Fix them using the tools (e.g. set sizingH: \"hug\" or widen buttons \
-so labels fit, call source_image for missing photography, or adjust alignment), then say what you built and fixed:";
+const AUDIT_NUDGE: &str = "Before completing the design, the layout audit found measured defects below. \
+Fix ALL listed node IDs together in ONE `batch` call (`node.set` — e.g. `sizingH: \"hug\"` or widen buttons \
+for clipped labels, `sizingV: \"hug\"` for collapsed rows, `source_image` for missing photography), then summarize cleanly without running `get_node` loops:";
 
 /// The audit's findings as the prompt the model reads, or `None` when the document holds up.
 ///
@@ -2285,6 +2353,7 @@ so labels fit, call source_image for missing photography, or adjust alignment), 
 /// command, so it costs one walk of the tree and never touches the undo stack. A document that
 /// audits clean is finished, and nothing more is said.
 fn audit_blockers(app: &mut FigApp) -> Option<String> {
+    const MAX_FINDINGS: usize = 15;
     let report = app.run("layout.audit", json!({}))?;
     let findings = report.get("findings")?.as_array()?;
     if findings.is_empty() {
@@ -2292,16 +2361,26 @@ fn audit_blockers(app: &mut FigApp) -> Option<String> {
     }
     let touched = app.ui.chat.touched_node_ids.clone();
     let mut out = String::new();
+    let mut shown = 0usize;
+    let mut extra = 0usize;
     for f in findings {
         let kind = f.get("kind").and_then(Value::as_str).unwrap_or("fault");
         let id = f.get("id").and_then(Value::as_i64).unwrap_or_default();
         if !touched.is_empty() && !touched.contains(&id) {
             continue;
         }
+        if shown >= MAX_FINDINGS {
+            extra += 1;
+            continue;
+        }
+        shown += 1;
         let name = f.get("name").and_then(Value::as_str).unwrap_or("");
         let detail = f.get("detail").and_then(Value::as_str).unwrap_or("");
         let fix = f.get("fix").and_then(Value::as_str).unwrap_or("");
         out.push_str(&format!("- [{kind}] layer {id} \"{name}\": {detail}. Fix: {fix}\n"));
+    }
+    if extra > 0 {
+        out.push_str(&format!("... (+{extra} more findings; batch-fix these root causes first.)\n"));
     }
     if out.is_empty() {
         return None;
@@ -2326,7 +2405,7 @@ fn tool_answer_text(answer: &Result<Value, String>) -> String {
 /// The most of a tool's answer the model reads. A tool that dumps the whole catalogue, or the
 /// whole document, crowds the conversation until the model answers with nothing; the head of it
 /// is enough to act on, and the note says what happened so the model can ask more narrowly.
-const MAX_TOOL_ANSWER: usize = 40_000;
+const MAX_TOOL_ANSWER: usize = 24_000;
 
 /// `text` cut to [`MAX_TOOL_ANSWER`], at a character boundary.
 fn cap_answer(text: String) -> String {
@@ -6203,5 +6282,85 @@ mod tests {
         assert!(ctx_text.contains("clear_node_children"), "must instruct to clear_node_children: {ctx_text}");
         assert!(ctx_text.contains("set_properties"), "must instruct to set_properties: {ctx_text}");
         assert!(ctx_text.contains("parent:"), "must instruct to use parent: {ctx_text}");
+    }
+
+    #[test]
+    fn system_prompt_enforces_fast_low_token_workflow_and_anti_loop_rules() {
+        assert!(SYSTEM_PROMPT.contains("Fast, High-Craft, Low-Token Workflow"));
+        assert!(SYSTEM_PROMPT.contains("Design Architecture Board First"));
+        assert!(SYSTEM_PROMPT.contains("Batch-First Screen Construction"));
+        assert!(SYSTEM_PROMPT.contains("NEVER call `get_node` in a loop"));
+        assert!(
+            SYSTEM_PROMPT.contains("NEVER set `sizingV: \\\"fill\\\"` inside a `sizingV: \\\"hug\\\"` parent")
+                || SYSTEM_PROMPT.contains("NEVER set `sizingV: \"fill\"` inside a `sizingV: \"hug\"` parent")
+        );
+        assert!(SYSTEM_PROMPT.contains("Explicit contrast"));
+    }
+
+    #[test]
+    fn engine_tool_guard_stops_excess_get_node_and_audit_loops() {
+        let mut u = chat_ui();
+        let rect = u.app.session.execute("node.create", &json!({"type": "rectangle", "name": "Card", "width": 100.0, "height": 50.0})).unwrap();
+        let rect_id = rect["id"].as_i64().unwrap();
+
+        let mut budget = ToolBudget::default();
+        let mut touched = Vec::new();
+        for i in 0..MAX_GET_NODE_CALLS_PER_SEND {
+            let call = ToolCall { id: format!("g_{i}"), name: "get_node".into(), arguments: json!({"id": rect_id}) };
+            let out = execute_guarded_engine_tool(&mut u.app.session, &mut budget, &mut touched, &call);
+            assert!(!out.contains("\"skipped\""), "call {i} within budget must execute normally: {out}");
+        }
+        let excess = ToolCall { id: "g_excess".into(), name: "get_node".into(), arguments: json!({"id": rect_id}) };
+        let blocked = execute_guarded_engine_tool(&mut u.app.session, &mut budget, &mut touched, &excess);
+        assert!(blocked.contains("\"skipped\""), "get_node call past limit must be short-circuited: {blocked}");
+
+        for i in 0..=MAX_AUDIT_CALLS_PER_SEND {
+            let call = ToolCall { id: format!("a_{i}"), name: "audit_layout".into(), arguments: json!({}) };
+            let out = execute_guarded_engine_tool(&mut u.app.session, &mut budget, &mut touched, &call);
+            if i < MAX_AUDIT_CALLS_PER_SEND {
+                assert!(!out.contains("efficiency_tip"), "audit {i} within budget has no tip");
+            } else {
+                assert!(out.contains("efficiency_tip"), "audit past budget must add efficiency_tip: {out}");
+            }
+        }
+    }
+
+    #[test]
+    fn review_design_past_send_budget_is_skipped_without_network_call() {
+        let mut u = chat_ui();
+        u.app.ui.chat.tool_budget.review_design = MAX_REVIEW_CALLS_PER_SEND;
+        let (tx, rx) = std::sync::mpsc::channel();
+        let call = ToolCall { id: "rev_3".into(), name: "review_design".into(), arguments: json!({"brief": "check again"}) };
+        tx.send(Event::Done(Ok(ChatResponse {
+            text: String::new(),
+            tool_calls: vec![call.clone()],
+            finish_reason: Some("tool_calls".into()),
+            ..Default::default()
+        })))
+        .expect("send");
+        u.app.ui.chat.streaming = Some(Streaming {
+            rx,
+            tx,
+            _thread: None,
+            step: 1,
+            text: String::new(),
+            tool_calls: vec![call],
+            results: Vec::new(),
+            mcp_dispatched: false,
+            provider: "test".into(),
+            model: "test-model".into(),
+            doc_uid: 0,
+            finish_reason: None,
+        });
+
+        let ctx = egui::Context::default();
+        let _ = drain(&mut u.app, &ctx);
+        let msgs = u.app.session.chat_messages();
+        let last_tool_msg = msgs.iter().rfind(|m| m.role == Role::Tool).expect("tool result appended synchronously");
+        assert!(
+            last_tool_msg.content.contains("\"skipped\""),
+            "excess review_design must be skipped without hitting media thread: {}",
+            last_tool_msg.content
+        );
     }
 }
