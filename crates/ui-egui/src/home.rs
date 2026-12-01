@@ -70,8 +70,8 @@ pub struct Home {
 }
 
 const CARD_W: f32 = 248.0;
-const THUMB_H: f32 = 148.0;
-const CARD_H: f32 = THUMB_H + 86.0;
+const THUMB_H: f32 = 124.0;
+const CARD_H: f32 = THUMB_H + 72.0;
 const GAP: f32 = 20.0;
 /// Templates offered on a first run.
 const FIRST_RUN: usize = 4;
@@ -382,34 +382,34 @@ fn subheading(ui: &mut Ui, t: &Tokens, text: &str) {
 /// Centered Raycast-style AI studio omnibar + hero header on the Home stage (Image 2).
 fn ai_omnibar(app: &mut FigApp, ui: &mut Ui, t: &Tokens) {
     let avail = ui.available_width();
-    let hero_w = avail.min(720.0);
+    let hero_w = avail.min(780.0);
     let hero_pad = ((avail - hero_w) / 2.0).max(0.0);
     let view_h = ui.ctx().content_rect().height();
     let has_recents = crate::home_recents::listed(&app.session.prefs.recent_files).next().is_some();
     let top_space = if has_recents {
-        ((view_h - 460.0).max(0.0) * 0.21).clamp(88.0, 150.0)
+        ((view_h - 480.0).max(0.0) * 0.30).clamp(124.0, 200.0)
     } else {
-        ((view_h - 900.0).max(0.0) * 0.40 + 52.0).clamp(52.0, 145.0)
+        ((view_h - 900.0).max(0.0) * 0.40 + 40.0).clamp(40.0, 150.0)
     };
 
     ui.add_space(top_space);
-    let (title_r, _) = ui.allocate_exact_size(vec2(avail, 84.0), Sense::hover());
-    ui.painter().text(pos2(title_r.center().x, title_r.min.y + 20.0), Align2::CENTER_CENTER, "sycnUI", semibold(36.0), t.text);
+    let (title_r, _) = ui.allocate_exact_size(vec2(avail, 96.0), Sense::hover());
+    ui.painter().text(pos2(title_r.center().x, title_r.min.y + 24.0), Align2::CENTER_CENTER, "sycnUI", semibold(44.0), t.text);
     ui.painter().text(
-        pos2(title_r.center().x, title_r.min.y + 64.0),
+        pos2(title_r.center().x, title_r.min.y + 72.0),
         Align2::CENTER_CENTER,
         "Prompt to editable system & canvas",
-        regular(14.0),
+        regular(15.0),
         t.text_secondary,
     );
-    ui.add_space(22.0);
+    ui.add_space(24.0);
 
-    let box_h = 124.0;
+    let box_h = 152.0;
     let (row_r, _) = ui.allocate_exact_size(vec2(avail, box_h), Sense::hover());
     let rect = Rect::from_min_size(pos2(row_r.min.x + hero_pad, row_r.min.y), vec2(hero_w, box_h));
     crate::theme::paint_liquid_glass(ui.painter(), rect, 18, t, app.reduce_motion(), false);
 
-    let field_r = Rect::from_min_max(pos2(rect.min.x + 18.0, rect.min.y + 14.0), pos2(rect.max.x - 18.0, rect.max.y - 44.0));
+    let field_r = Rect::from_min_max(pos2(rect.min.x + 18.0, rect.min.y + 16.0), pos2(rect.max.x - 18.0, rect.max.y - 46.0));
     let id = Id::unique("home_ai_omnibar");
     let focused = ui.memory(|m| m.has_focus(id));
     if focused {
@@ -422,9 +422,9 @@ fn ai_omnibar(app: &mut FigApp, ui: &mut Ui, t: &Tokens) {
             .id(id)
             .frame(egui::Frame::NONE)
             .desired_width(field_r.width())
-            .desired_rows(3)
+            .desired_rows(4)
             .hint_text("Describe a screen, type /architect, or drop .figcraft / .svg…")
-            .font(regular(13.5))
+            .font(regular(14.5))
             .text_color(t.text),
     );
     let _ = &resp;
@@ -594,7 +594,7 @@ fn recents(app: &mut FigApp, ui: &mut Ui, t: &Tokens) {
         app.open_dialog();
     }
     let has_recents = crate::home_recents::listed(&app.session.prefs.recent_files).next().is_some();
-    ui.add_space(if has_recents { 44.0 } else { 28.0 });
+    ui.add_space(if has_recents { 42.0 } else { 14.0 });
     if !has_recents {
         // A first run: nothing to reopen yet, so offer starter templates immediately below the CTA pills.
         subheading(ui, t, tr("Start from a template"));
@@ -604,18 +604,26 @@ fn recents(app: &mut FigApp, ui: &mut Ui, t: &Tokens) {
         if widgets::button(ui, tr("See all templates"), false, true).clicked() {
             app.ui.home_view.section = Section::Templates;
         }
+        ui.add_space(14.0);
+        // Join a file someone shared (above Open files so join stays reachable on first run).
+        subheading(ui, t, tr("Join with a code"));
+        ui.scope(|ui| {
+            ui.set_max_width(540.0);
+            crate::live::join_row(app, ui, 260.0);
+        });
+        opened_join(app);
+        open_files(app, ui, t, "");
     } else {
         crate::home_recents::section(app, ui, t, "");
+        ui.add_space(12.0);
+        open_files(app, ui, t, "");
+        subheading(ui, t, tr("Join with a code"));
+        ui.scope(|ui| {
+            ui.set_max_width(540.0);
+            crate::live::join_row(app, ui, 260.0);
+        });
+        opened_join(app);
     }
-    ui.add_space(16.0);
-    // Join a file someone shared (above Open files so join controls stay immediately reachable).
-    subheading(ui, t, tr("Join with a code"));
-    ui.scope(|ui| {
-        ui.set_max_width(540.0);
-        crate::live::join_row(app, ui, 260.0);
-    });
-    opened_join(app);
-    open_files(app, ui, t, "");
     if !app.session.prefs.getting_started_dismissed {
         ui.add_space(12.0);
         getting_started(app, ui, t);

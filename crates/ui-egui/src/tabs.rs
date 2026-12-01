@@ -113,14 +113,15 @@ pub fn tab_bar(app: &mut FigApp, ui: &mut Ui) {
     let t = Tokens::get(ui.ctx());
     let backdrop = app.workspace_backdrop(ui.ctx(), &t);
     let reduce_motion = app.reduce_motion();
-    let bar_h = if app.ui.present.is_some() { HEIGHT } else { 58.0 };
+    let bar_h = if app.ui.present.is_some() { HEIGHT } else { 54.0 };
     egui::Panel::top("tab_bar").exact_size(bar_h).show_separator_line(false).frame(egui::Frame::NONE.fill(backdrop)).show(ui, |ui| {
         let rect = ui.max_rect();
         let backdrop_ink = backdrop_icon_ink(backdrop, &t);
         let buttons_w = if app.ui.title_bar == TitleBar::Custom { window_buttons(app, ui, rect, backdrop_ink) } else { 0.0 };
-        let cap_half = if bar_h >= 50.0 { 20.0 } else { 16.0 };
-        let cap_y0 = rect.center().y - cap_half;
-        let cap_y1 = rect.center().y + cap_half;
+        let cap_half = if bar_h >= 50.0 { 19.0 } else { 16.0 };
+        let cap_cy = if bar_h >= 50.0 { rect.min.y + 29.0 } else { rect.center().y };
+        let cap_y0 = cap_cy - cap_half;
+        let cap_y1 = cap_cy + cap_half;
         let start_x = rect.min.x + if app.ui.title_bar == TitleBar::Inset { 76.0 } else { 10.0 };
         let mut x = start_x;
         // Main menu + Home buttons inside top-left capsule (`10 + 22 + 24 = 56` keeps tab X aligned).
@@ -447,12 +448,13 @@ fn top_center_mode_capsule(app: &mut FigApp, ui: &mut Ui, t: &Tokens, bar: Rect,
         widths[idx] = g.size().x + 30.0;
     }
     let total_w = widths.iter().sum::<f32>() + gap * 2.0 + pad * 2.0;
-    let cap_h = 40.0;
-    let cap = Rect::from_center_size(pos2(bar.center().x, bar.center().y), vec2(total_w, cap_h));
+    let cap_h = 38.0;
+    let cap_cy = if bar.height() >= 50.0 { bar.min.y + 29.0 } else { bar.center().y };
+    let cap = Rect::from_center_size(pos2(bar.center().x, cap_cy), vec2(total_w, cap_h));
     if cap.min.x < min_x || cap.max.x > max_x {
         return None;
     }
-    crate::theme::paint_liquid_glass(ui.painter(), cap, 20, t, reduce_motion, false);
+    crate::theme::paint_liquid_glass(ui.painter(), cap, 19, t, reduce_motion, false);
 
     let mut x = cap.min.x + pad;
     let cy = cap.center().y;
@@ -502,8 +504,9 @@ fn top_right_actions_capsule(app: &mut FigApp, ui: &mut Ui, t: &Tokens, bar: Rec
     if max_x - total_w < min_x + 12.0 {
         return None;
     }
-    let cap = Rect::from_min_size(pos2(max_x - total_w, bar.center().y - 20.0), vec2(total_w, 40.0));
-    crate::theme::paint_liquid_glass(ui.painter(), cap, 20, t, reduce_motion, false);
+    let cap_cy = if bar.height() >= 50.0 { bar.min.y + 29.0 } else { bar.center().y };
+    let cap = Rect::from_min_size(pos2(max_x - total_w, cap_cy - 19.0), vec2(total_w, 38.0));
+    crate::theme::paint_liquid_glass(ui.painter(), cap, 19, t, reduce_motion, false);
 
     let cy = cap.center().y;
     let share_r = Rect::from_min_size(pos2(cap.max.x - 5.0 - share_w, cy - 15.0), vec2(share_w, 30.0));

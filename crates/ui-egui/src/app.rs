@@ -342,9 +342,11 @@ impl FigApp {
         };
         let backdrop = self.workspace_backdrop(&ctx, &t);
         let prev_sep_stroke = ui.style().visuals.widgets.noninteractive.bg_stroke;
-        // Hide egui's 1px vertical panel separator visually over the continuous canvas while preserving layout widths.
-        ctx.global_style_mut(|s| s.visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, egui::Color32::TRANSPARENT));
-        ui.style_mut().visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, egui::Color32::TRANSPARENT);
+        // Paint egui's 1px vertical panel separator with the canvas backdrop so no outer sidebar line appears while layout widths stay unchanged.
+        let hidden_sep = egui::Stroke::new(1.0, backdrop);
+        ctx.style_mut_of(ctx.theme(), |s| s.visuals.widgets.noninteractive.bg_stroke = hidden_sep);
+        ctx.global_style_mut(|s| s.visuals.widgets.noninteractive.bg_stroke = hidden_sep);
+        ui.style_mut().visuals.widgets.noninteractive.bg_stroke = hidden_sep;
         if left_open {
             if !narrow {
                 let (x, grows) = edge(ui, true, left_w);
@@ -375,6 +377,7 @@ impl FigApp {
             });
         }
         ui.style_mut().visuals.widgets.noninteractive.bg_stroke = prev_sep_stroke;
+        ctx.style_mut_of(ctx.theme(), |s| s.visuals.widgets.noninteractive.bg_stroke = prev_sep_stroke);
         ctx.global_style_mut(|s| s.visuals.widgets.noninteractive.bg_stroke = prev_sep_stroke);
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(backdrop)).show(ui, |ui| {
             let worker = self.worker.take();

@@ -86,9 +86,9 @@ pub fn left_panel(app: &mut FigApp, ui: &mut Ui) {
     let t = Tokens::get(ui.ctx());
     let full = ui.max_rect();
     let avail_h = full.height();
-    let top_pad = 14.0;
-    let card_h = (avail_h - 50.0).clamp(220.0, 792.0);
-    let card = Rect::from_min_max(pos2(full.min.x + 10.0, full.min.y + top_pad), pos2(full.max.x - 10.0, full.min.y + top_pad + card_h));
+    let top_pad = 4.0;
+    let card_h = (avail_h - top_pad - 10.0).max(220.0);
+    let card = Rect::from_min_max(pos2(full.min.x + 10.0, full.min.y + top_pad), pos2(full.max.x, full.min.y + top_pad + card_h));
     if card.width() >= 40.0 && card.height() >= 40.0 {
         crate::theme::paint_liquid_glass(ui.painter(), card, 16, &t, app.reduce_motion(), false);
     }
