@@ -384,8 +384,15 @@ fn ai_omnibar(app: &mut FigApp, ui: &mut Ui, t: &Tokens) {
     let avail = ui.available_width();
     let hero_w = avail.min(720.0);
     let hero_pad = ((avail - hero_w) / 2.0).max(0.0);
+    let view_h = ui.ctx().content_rect().height();
+    let has_recents = crate::home_recents::listed(&app.session.prefs.recent_files).next().is_some();
+    let top_space = if has_recents {
+        ((view_h - 460.0).max(0.0) * 0.21).clamp(88.0, 150.0)
+    } else {
+        ((view_h - 900.0).max(0.0) * 0.40 + 52.0).clamp(52.0, 145.0)
+    };
 
-    ui.add_space(36.0);
+    ui.add_space(top_space);
     let (title_r, _) = ui.allocate_exact_size(vec2(avail, 84.0), Sense::hover());
     ui.painter().text(pos2(title_r.center().x, title_r.min.y + 20.0), Align2::CENTER_CENTER, "sycnUI", semibold(36.0), t.text);
     ui.painter().text(
@@ -587,7 +594,7 @@ fn recents(app: &mut FigApp, ui: &mut Ui, t: &Tokens) {
         app.open_dialog();
     }
     let has_recents = crate::home_recents::listed(&app.session.prefs.recent_files).next().is_some();
-    ui.add_space(if has_recents { 72.0 } else { 44.0 });
+    ui.add_space(if has_recents { 44.0 } else { 28.0 });
     if !has_recents {
         // A first run: nothing to reopen yet, so offer starter templates immediately below the CTA pills.
         subheading(ui, t, tr("Start from a template"));
