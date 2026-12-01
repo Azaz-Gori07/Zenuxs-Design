@@ -1672,7 +1672,12 @@ pub fn weight_name(w: u16) -> &'static str {
 fn set_sizing(cmd: &str, doc: &mut Document, id: NodeId, s: Sizing, horizontal: bool) -> Result<()> {
     let parent = doc.get(id)?.parent.filter(|p| doc.node(*p).is_some_and(|p| p.layout.is_some()));
     match s {
-        Sizing::Fill if parent.is_none() => return Err(bad(cmd, "Fill needs an auto layout parent")),
+        Sizing::Fill if parent.is_none() => {
+            return Err(bad(
+                cmd,
+                "Fill needs an auto layout parent (top-level Page frames must use `sizingH: \"fixed\"` with numeric `width` e.g. 1440 or 390, and `sizingV: \"hug\"` — never `\"fill\"`)",
+            ));
+        }
         Sizing::Hug if doc.get(id)?.layout.is_none() && !matches!(doc.get(id)?.kind, NodeKind::Text(_)) => {
             return Err(bad(cmd, "Hug needs auto layout or text"));
         }

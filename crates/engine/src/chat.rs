@@ -27,7 +27,7 @@ pub const MAX_MESSAGES: usize = 200;
 /// a home, a listing, a detail, each with real copy — and the run measured on that brief used
 /// most of forty steps on the shell alone. The budget is what a real request costs, not the
 /// cheapest one, and the transcript's Continue control is what a person uses to spend more.
-pub const MAX_STEPS: usize = 120;
+pub const MAX_STEPS: usize = 40;
 
 /// The most a render handed to the Vision model may weigh. Past this the picture is rendered
 /// again at half the scale: a provider refuses a request that size, and the layout is the

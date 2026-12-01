@@ -252,6 +252,9 @@ fn normalize_paintish(v: &mut Value, depth: usize) {
             if let Some(c) = o.get("color").and_then(color_of) {
                 o.insert("color".into(), serde_json::to_value(c).unwrap_or(Value::Null));
             }
+            if o.contains_key("color") && !o.contains_key("type") && !o.contains_key("stops") && !o.contains_key("imageHash") {
+                o.insert("type".into(), json!("solid"));
+            }
             // Figma's SCREAMING_CASE tags and handle names become the local ones.
             paint_type_tag(o);
             let is_gradient = o.get("type").and_then(Value::as_str) == Some("gradient");
@@ -339,7 +342,23 @@ pub fn blend(p: &Value, key: &str) -> Option<BlendMode> {
 pub fn array_of(p: &Value, key: &str) -> Option<Vec<Value>> {
     match get(p, key)? {
         Value::Array(a) => Some(a.clone()),
-        Value::String(s) => serde_json::from_str::<Value>(s).ok()?.as_array().cloned(),
+        Value::String(s) => {
+            if let Ok(Value::Array(a)) = serde_json::from_str::<Value>(s) {
+                return Some(a);
+            }
+            // Some smaller tool-calling models append a stray `}` after the closing `]` when
+            // serializing an array parameter as a string (`"[...]\n}"`).
+            let trimmed = s.trim();
+            if trimmed.starts_with('[') {
+                let candidate = trimmed.trim_end_matches(|c: char| c.is_whitespace() || c == '}');
+                if candidate.ends_with(']')
+                    && let Ok(Value::Array(a)) = serde_json::from_str::<Value>(candidate)
+                {
+                    return Some(a);
+                }
+            }
+            None
+        }
         _ => None,
     }
 }
@@ -362,5 +381,15 @@ mod color_of_tests {
         assert_eq!(color_of(&json!([1, "x", 0, 0])), None);
         assert_eq!(color_of(&json!([1, 0, 0, "x"])), None);
         assert_eq!(color_of(&json!([1, 0, 0, 0.5])), Some(Color::new(1.0, 0.0, 0.0, 0.5)));
+    }
+
+    #[test]
+    fn array_of_and_paint_of_handle_model_shorthands() {
+        let p = paint_of(&json!({"color": "#00D4AA"})).expect("object with color defaults to solid paint");
+        assert!(matches!(p.kind, figcraft_color::PaintKind::Solid { .. }));
+
+        let arr = array_of(&json!({"commands": "[{\"command\":\"node.create\"}]\n}"}), "commands")
+            .expect("stringified array with trailing stray brace should parse");
+        assert_eq!(arr.len(), 1);
     }
 }

@@ -44,9 +44,10 @@ fn run(s: &mut Session, params: &Value) -> Result<Value> {
     // Only the page's own children can be "loose on the page"; a frame asked for by id was named
     // by the caller on purpose.
     let page_roots = params.get("ids").is_none();
+    let mut visited = std::collections::HashSet::new();
     let mut findings = Vec::new();
     for root in roots {
-        audit_node(doc, root, depth, page_roots, &mut findings);
+        audit_node(doc, root, depth, page_roots, &mut visited, &mut findings);
     }
     let clipped = findings.iter().filter(|f| f["kind"] == "text-clipped").count();
     let stray = findings.iter().filter(|f| f["kind"] == "stray-layer").count();
@@ -71,7 +72,17 @@ fn run(s: &mut Session, params: &Value) -> Result<Value> {
 }
 
 /// Walk one subtree, reporting faults on the way down.
-fn audit_node(doc: &figcraft_doc::Document, id: figcraft_doc::NodeId, depth: usize, top: bool, out: &mut Vec<Value>) {
+fn audit_node(
+    doc: &figcraft_doc::Document,
+    id: figcraft_doc::NodeId,
+    depth: usize,
+    top: bool,
+    visited: &mut std::collections::HashSet<figcraft_doc::NodeId>,
+    out: &mut Vec<Value>,
+) {
+    if !visited.insert(id) {
+        return;
+    }
     let Some(n) = doc.node(id) else { return };
     if !n.visible {
         return;
@@ -94,7 +105,7 @@ fn audit_node(doc: &figcraft_doc::Document, id: figcraft_doc::NodeId, depth: usi
         return;
     }
     for child in &n.children {
-        audit_node(doc, *child, depth - 1, false, out);
+        audit_node(doc, *child, depth - 1, false, visited, out);
     }
 }
 
@@ -229,6 +240,16 @@ fn audit_container(doc: &figcraft_doc::Document, n: &figcraft_doc::Node, out: &m
                         }));
                     }
                 } else if is_card || has_autolayout {
+                    let fix_msg = if n.parent.and_then(|pid| doc.node(pid)).is_some_and(|p| matches!(p.kind, figcraft_doc::NodeKind::Page { .. }))
+                        && parent_w <= 120.0
+                    {
+                        format!(
+                            "top-level frame '{}' (id {}) is still at 100px default width — set numeric `width: 1440` (or `390` mobile), `sizingH: \"fixed\"`, and `sizingV: \"hug\"` via `set_properties` (never `sizingH: \"fill\"` on a Page frame)",
+                            n.name, n.id.0
+                        )
+                    } else {
+                        format!("widen container '{}' (id {}) or set its sizing to 'hug' / auto-resize", n.name, n.id.0)
+                    };
                     out.push(json!({
                         "kind": "overflowing-child",
                         "id": c.id.0,
@@ -237,7 +258,7 @@ fn audit_container(doc: &figcraft_doc::Document, n: &figcraft_doc::Node, out: &m
                             "layer '{}' ({} px wide at x={:.0}) overflows parent container '{}' (width {} px) by {:.0} px",
                             c.name, c_w.round(), c_x.round(), n.name, parent_w.round(), overflow.round()
                         ),
-                        "fix": format!("widen container '{}' (id {}) or set its sizing to 'hug' / auto-resize", n.name, n.id.0),
+                        "fix": fix_msg,
                     }));
                 }
             }
@@ -349,10 +370,16 @@ fn text_fault(doc: &figcraft_doc::Document, n: &figcraft_doc::Node) -> Option<Va
         TextAutoResize::Height => {
             let longest = wrapped.lines.iter().map(|l| l.width).fold(0.0_f64, f64::max);
             if longest > box_w + TOLERANCE && !wrapped.lines.is_empty() {
+                let in_button = n.parent.and_then(|pid| doc.node(pid)).is_some_and(is_button);
+                let fix = if in_button || (n.child_layout.sizing_h == figcraft_doc::Sizing::Fill && box_w <= 1.0) {
+                    "set `sizingH: \"hug\"` on this label text AND `sizingH: \"hug\"`, `sizingV: \"hug\"` on its parent button frame (never `sizingH: \"fill\"` inside a hug button)"
+                } else {
+                    "widen the box, lower the font size, or allow the text to fill its container (sizingH: \"fill\")"
+                };
                 Some(json!({
                     "kind": "text-wider-than-box", "id": n.id.0, "name": n.name,
                     "detail": format!("a line needs {:.0} px in a {} px box", longest, box_w.round()),
-                    "fix": "widen the box, lower the font size, or allow the text to fill its container (sizingH: \"fill\")",
+                    "fix": fix,
                 }))
             } else {
                 None
@@ -720,5 +747,18 @@ mod tests {
         let report = audit(&mut s, json!({}));
         let found = report["findings"].as_array().expect("findings").iter().find(|f| f["id"] == child_id && f["kind"] == "overflowing-child");
         assert!(found.is_some(), "child overflow in autolayout container is reported: {report}");
+    }
+
+    #[test]
+    fn audit_deduplicates_nested_ids_when_parent_and_child_are_passed() {
+        let mut s = session();
+        let parent = s.execute("node.create", &json!({"type": "frame", "x": 0, "y": 0, "width": 200, "height": 100})).expect("parent");
+        let p_id = parent["id"].as_i64().expect("id");
+        let empty = s.execute("node.create", &json!({"type": "frame", "parent": p_id, "x": 0, "y": 0, "width": 50, "height": 50})).expect("empty");
+        let e_id = empty["id"].as_i64().expect("id");
+
+        let report = audit(&mut s, json!({"ids": [p_id, e_id]}));
+        let count = report["findings"].as_array().expect("findings").iter().filter(|f| f["id"] == e_id).count();
+        assert_eq!(count, 1, "passing both parent and child ids must report each node once: {report}");
     }
 }

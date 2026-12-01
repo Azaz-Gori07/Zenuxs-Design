@@ -541,7 +541,18 @@ pub fn specs() -> Vec<CommandSpec> {
                     }
                     out
                 }
-                _ => return Err(bad("command.batch", "`commands` must be an array")),
+                _ => {
+                    if let Some(Value::String(raw)) = get(p, "commands") {
+                        let msg = match serde_json::from_str::<Vec<Value>>(raw) {
+                            Err(e) => format!(
+                                "`commands` must be an array (pass a native JSON array `[...]` of <= 15 steps, not a malformed JSON string: {e})"
+                            ),
+                            Ok(_) => "`commands` must be an array (pass a native JSON array `[...]`, not a string)".into(),
+                        };
+                        return Err(bad("command.batch", msg));
+                    }
+                    return Err(bad("command.batch", "`commands` must be an array"));
+                }
             };
             Ok(Value::Array(if continue_on_error { s.batch_continue(&label, &cmds)? } else { s.batch(&label, &cmds)? }))
         }),

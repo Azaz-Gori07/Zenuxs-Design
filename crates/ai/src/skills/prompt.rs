@@ -253,11 +253,13 @@ static PROMPT_SKILLS: std::sync::LazyLock<Vec<PromptSkill>> = std::sync::LazyLoc
         prompt_content: "\
 # Impeccable Design Craft
 
-- Production-grade UI craft: no hedging, no filler, clear point of view.
-- Visual hierarchy: scale ambition to surface mode; clear primary focal point, restrained accents.
-- Spacing & Rhythm: strict 4px/8px grid alignment across all components and frames.
-- Real content: always use real, contextual product copy; never lorem ipsum or generic filler.
-- Edge cases: test and design for long names, narrow widths, empty states, and contrast accessibility."
+- **Surface Mode First**: Choose the visual ambition for the surface:
+  * **Persuade** (landing pages, marketing, pricing): bold visual hierarchy, commanding hero typography (48-56 px display), real focal imagery (`source_image`), crisp card surfaces (`fills` + 1px `strokes`), one high-contrast primary CTA pill (`frame` with accent fill + padding `[12, 24, 12, 24]` + `cornerRadius: 999`), and one secondary bordered pill (`fills: []` + crisp `strokes`).
+  * **Operate** (dashboards, apps, settings): scanability, structured grid, hairline card borders (`1px` subtle stroke), tight tabular spacing, restrained single accent.
+  * **Read** / **Experience** (docs, showcases): clear editorial rhythm, generous reading line length, artifact-first composition.
+- **Distinct Visual World (Zero White-Box Accidents)**: Commit to an intentional high-contrast palette (Surface, elevated Card surface with 1px `strokes`, Primary Ink, Muted Ink, 1 Accent). **Remember: any `frame` created without `fills` defaults to solid `#FFFFFF` white!** Pass `\"fills\": []` on all transparent section/row/outline-button frames so they never paint white over dark surfaces or hide white text.
+- **Craft Floor**: Every interactive button must be a padded auto-layout `frame` (`sizingH: \"hug\"`, `sizingV: \"hug\"`) whose label `text` ALSO uses `sizingH: \"hug\"` (NEVER `sizingH: \"fill\"` inside a `hug` button!). Pair feature items with icons (`search_icons` + `add_icon_to_canvas`) and include a visual hero frame (`source_image`) when illustrating physical products or photography.
+- **Real Content & Edge Cases**: Use the user's real brand copy and metrics verbatim; use strict 4px/8px spacing rhythm (`12, 16, 24, 32, 48, 64`), and set `sizingH: \"fill\"` on multi-line headings/body text inside non-hug containers so copy wraps cleanly without clipping."
             .into(),
     },
     PromptSkill {

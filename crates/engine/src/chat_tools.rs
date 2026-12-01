@@ -254,6 +254,20 @@ impl ChatTool {
                             props.insert(k, val);
                         }
                     }
+                    if !obj.contains_key("text")
+                        && !obj.contains_key("characters")
+                        && let Some(txt) = props.get("text").or_else(|| props.get("characters")).cloned()
+                    {
+                        obj.insert("text".into(), txt);
+                    }
+                    let is_text = obj.get("type").and_then(Value::as_str).is_some_and(|t| t.eq_ignore_ascii_case("text"));
+                    let has_text = obj.get("text").or_else(|| obj.get("characters")).and_then(Value::as_str).is_some_and(|s| !s.trim().is_empty());
+                    if is_text && !has_text {
+                        return Err(
+                            "`create_node` for `type: \"text\"` requires `text` (non-empty copy string); `name` only names the layer and creates invisible 1px empty text."
+                                .into(),
+                        );
+                    }
                     if !props.is_empty() {
                         obj.insert("props".into(), Value::Object(props));
                     }
@@ -338,24 +352,24 @@ static TABLE: std::sync::LazyLock<Vec<ChatTool>> = std::sync::LazyLock::new(|| {
         },
         ChatTool {
             name: "batch",
-            description: "Run several commands as one undo step. Use this for every group of changes that belongs together (a section's fills, a row's positions), so one undo takes it all back.",
+            description: "Run several commands in ONE step and ONE undo step. Reference an earlier step's created node ID using `\"parent\": {\"$step\": 0}` (zero-based index) or give a step `\"as\": \"root\"` and pass `\"parent\": {\"$ref\": \"root\"}`. Never invent `{26}` or node-name strings for `parent`.",
             schema: obj(
-                json!({"commands": json!({"type": "array", "description": "The commands, each {command, params}.", "items": {"type": "object"}})}),
+                json!({"commands": json!({"type": "array", "description": "Array of {command, params, as?}. Example: [{\"as\":\"root\",\"command\":\"node.create\",\"params\":{\"type\":\"frame\",\"width\":1440,\"height\":900,\"props\":{\"layout\":\"vertical\",\"sizingH\":\"fixed\",\"sizingV\":\"hug\"}}},{\"command\":\"node.create\",\"params\":{\"type\":\"frame\",\"parent\":{\"$step\":0},\"props\":{\"sizingH\":\"fill\",\"sizingV\":\"hug\"}}}]", "items": {"type": "object"}})}),
                 &["commands"],
             ),
             command: Some("command.batch"),
         },
         ChatTool {
             name: "create_node",
-            description: "Create a layer: a frame, a shape, text, a vector, a section, a component or a slice. Its `props` take any node.set key, so a layer can arrive with its fill, its corner radius and its auto layout already set.",
+            description: "Create a layer: a frame, a shape, text, a vector, a section, a component or a slice. Top-level frames on a Page MUST specify numeric `width` (e.g. 1440 or 390) + `sizingH: \"fixed\"` (omitting `width` defaults to 100x100, and `sizingH: \"fill\"` fails without an auto-layout parent). Text nodes cannot carry `layout`, `padding`, or `itemSpacing`.",
             schema: obj(
                 json!({
                     "type": s("rectangle|ellipse|polygon|star|line|arrow|vector|text|frame|section|component|slice"),
                     "x": n("Left, relative to the parent frame"),
                     "y": n("Top, relative to the parent frame"),
-                    "width": n("Width; text with no width wraps at the parent's"),
-                    "height": n("Height"),
-                    "parent": s("The parent's id; default the page"),
+                    "width": n("Numeric width (required for top-level frames, e.g. 1440 web or 390 mobile; text without width hugs or wraps inside auto-layout fill)"),
+                    "height": n("Numeric height"),
+                    "parent": s("Parent node id or `{\"$step\": 0}` / `{\"$ref\": \"name\"}` inside batch; omit or page id for top-level"),
                     "name": s("The layer's name, as the layers panel shows it"),
                     "text": s("The characters, for a text layer"),
                     "path": s("SVG path data, for a vector"),
@@ -408,7 +422,7 @@ static TABLE: std::sync::LazyLock<Vec<ChatTool>> = std::sync::LazyLock::new(|| {
         ChatTool { name: "redo", description: "Put the last undone change back.", schema: obj(json!({}), &[]), command: Some("edit.redo") },
         ChatTool {
             name: "delete_node",
-            description: "Delete one or more layers by id (e.g. `ids: [43, 44]`). Use this to delete old elements when redesigning a screen or component.",
+            description: "Delete obsolete layers by id (e.g. `ids: [43, 44]`). Only use to remove unwanted/obsolete layers — NEVER delete and rebuild an entire screen just to fix audit or styling faults; patch properties in `batch` (`node.set`) instead.",
             schema: obj(json!({"ids": ids("The layer ids to delete")}), &["ids"]),
             command: Some("edit.delete"),
         },
@@ -2006,6 +2020,9 @@ mod tests {
         // The change is an undo step: it can be taken back.
         let undoable = s.docs.last().map(|d| !d.history.undo.is_empty()).unwrap_or(false);
         assert!(undoable, "the change is undoable");
+
+        let err = create.run(&mut s, &json!({"type": "text", "name": "Headline"})).expect_err("text node without copy must fail");
+        assert!(err.contains("requires `text`"), "{err}");
     }
 
     #[test]

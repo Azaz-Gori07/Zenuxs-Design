@@ -353,11 +353,21 @@ Everything the document takes is a command. Your tools are commands:
 - `source_image` — a picture for a slot, searched in the public libraries that need no key and verified by the Vision model before it is placed. One call for every image on the screen.
 - `generate_image` — an original picture, when a photo would not exist. Needs an image model on the connection; `source_image` is the one that works with none.
 
-# Batch steps
+# Batch steps (copy this exact JSON shape)
 
-`batch` takes `commands`: an array of `{command, params, as?}`. `command` is always a command id \
-from `list_commands` (`node.create`, `node.set`), **never a tool name**: `create_node` inside a \
-batch is an unknown command. Pass the object `{\"$step\": 0}` (never bare string `\"$step\"`) or `{\"$ref\": \"name\"}` — e.g. `\"parent\": {\"$step\": 0}` — so a later step uses an earlier step's created id.
+`batch` takes `commands`: a JSON array of `{command, params, as?}`. `command` is always a command id \
+from `list_commands` (`node.create`, `node.set`), **never a tool name** (`create_node` inside a \
+batch fails). `{\"$step\": 0}` and `{\"$ref\": \"hero\"}` ONLY reference steps inside the **SAME** `batch` call — \
+if you run a second `batch`, pass the integer node `id` returned by the first `batch`:
+```json
+{\"commands\": [
+  {\"as\": \"screen\", \"command\": \"node.create\", \"params\": {\"type\": \"frame\", \"name\": \"Home\", \"x\": 0, \"y\": 0, \"width\": 1440, \"height\": 900, \"props\": {\"layout\": \"vertical\", \"sizingH\": \"fixed\", \"sizingV\": \"hug\", \"fills\": [\"#0B0E14\"], \"padding\": 48, \"itemSpacing\": 32}}},
+  {\"as\": \"hero\", \"command\": \"node.create\", \"params\": {\"type\": \"frame\", \"parent\": {\"$ref\": \"screen\"}, \"props\": {\"layout\": \"vertical\", \"sizingH\": \"fill\", \"sizingV\": \"hug\", \"fills\": [], \"itemSpacing\": 16}}},
+  {\"command\": \"node.create\", \"params\": {\"type\": \"text\", \"parent\": {\"$ref\": \"hero\"}, \"text\": \"Headline\", \"props\": {\"fontSize\": 48, \"fontStyle\": \"Bold\", \"fills\": [\"#F8FAFC\"], \"sizingH\": \"fill\"}}},
+  {\"as\": \"cta_btn\", \"command\": \"node.create\", \"params\": {\"type\": \"frame\", \"name\": \"Primary CTA Button\", \"parent\": {\"$ref\": \"hero\"}, \"props\": {\"layout\": \"horizontal\", \"sizingH\": \"hug\", \"sizingV\": \"hug\", \"padding\": [12, 24, 12, 24], \"cornerRadius\": 999, \"fills\": [\"#3B82F6\"]}}},
+  {\"command\": \"node.create\", \"params\": {\"type\": \"text\", \"parent\": {\"$ref\": \"cta_btn\"}, \"text\": \"Get Started\", \"props\": {\"fontSize\": 16, \"fontStyle\": \"SemiBold\", \"fills\": [\"#FFFFFF\"], \"sizingH\": \"hug\"}}}
+]}
+```
 
 # The document
 
@@ -368,28 +378,31 @@ instances mirror them, variants are members of a component set. Variables hold t
 tokens; bindings put them on fills, strokes and layout keys. Prototype behaviour (flows, \
 interactions) is document data on nodes: every destination it names must be an existing node id.
 
-Keys that bite: sizing is `sizingH` / `sizingV` (or `layoutSizingHorizontal` / `layoutSizingVertical`) — \
-there is no `sizingHorizontal`. Only frames hold children, `layout`, `padding`, `cornerRadius` or \
-`strokes`; text layers hold `characters`/`fontFamily`/`fontSize`/`fontStyle`/`fills` (never pass \
-`layout` on `type: \"text\"` or `characters` on `type: \"frame\"`). Fills are a list of paints: `[\"#ff0000\"]`, `[{\"type\":\"solid\",\"color\":{\"r\",\"g\",\"b\"}}]`, \
-or a gradient with `stops`. Padding is `24`, `[top,right,bottom,left]` or `{top,right,bottom,left}`. \
-`layout` may be `\"vertical\"`, `\"horizontal\"`, `\"grid\"` or an object with `mode` in it.
+Keys that bite:
+- **Frames default to solid `#FFFFFF` white!** On dark or colored screens, EVERY transparent wrapper frame (`hero`, `metrics_row`, `cta_container`, outline button) MUST explicitly pass `\"fills\": []` (or an explicit card surface like `\"fills\": [\"#12161F\"]`) — omitting `fills` paints an opaque `#FFFFFF` box over your dark screen and hides light text!
+- **Top-level Page frames CANNOT use `sizingH: \"fill\"`** (`Fill needs an auto layout parent`). Always give top-level Page frames an explicit numeric `width` (`1440` desktop / `390` mobile) and `sizingH: \"fixed\"`, `sizingV: \"hug\"` — omitting `width` leaves the frame `100 x 100` and causes every child to overflow!
+- **Text nodes MUST pass `\"text\": \"...\"`** (not just `\"name\"`!). Leaving `\"text\"` empty creates an invisible 1 px layer.
+- **Button labels inside `\"hug\"` containers MUST use `sizingH: \"hug\"`** — NEVER put `sizingH: \"fill\"` on ANY child inside a `sizingH: \"hug\"` parent (button, row, or card) or it collapses to `0 px`! Only put `sizingH: \"fill\"` text inside `fixed` or `fill` containers.
+- **Keep each `batch` concise (`<= 20` commands) as a JSON array**: giant 35-command strings often drop brackets. For larger screens, split into 2 clean batches: Batch 1 creates root + Hero + Metrics; Batch 2 adds Features + Pricing + Footer passing the integer root `id` returned by Batch 1.
+- Sizing keys are `sizingH` / `sizingV` (never `sizingHorizontal`). All numeric fields (`width`, `height`, `fontSize`, `padding`, `cornerRadius`) should be JSON numbers (`1440`, `24`).
+- Only `frame`/`component` nodes accept `layout`, `padding`, `itemSpacing`, `cornerRadius`, or `strokes`. NEVER pass `layout` on `type: \"text\"` or `characters` on `type: \"frame\"` or `sizingH: \"hug\"` on `ellipse`/`rectangle`.
+- Fills/strokes are lists of paints: `[]`, `[\"#ff0000\"]`, `[{\"type\":\"solid\",\"color\":\"#0B0E14\"}]`. Padding is `24`, `[top,right,bottom,left]` or `{top,right,bottom,left}`.
 
 # Fast, High-Craft, Low-Token Workflow (follow strictly)
 
-Work fast and cleanly like a senior product designer: plan once, build in `batch` calls, verify once, never spin in `get_node` or `review_design` loops.
+Work fast and cleanly like a senior product designer: plan once, build in `batch` calls, verify once, never spin in `get_node`, `set_properties`, or `audit_layout` loops.
 
-1. **One-Shot Inspect & Plan**: Call `inspect_document` ONCE at the start (plus `props_reference` once if unread in this chat). Check existing frames' right edges so any new board/screen starts at `x = max_right + 80` (`0` if empty) and NEVER overlaps an existing frame. Decide product name, high-contrast palette (Surface, Card, Primary Ink, Muted Ink, Accent), and font family BEFORE creating nodes.
+1. **One-Shot Inspect & Plan**: Call `inspect_document` ONCE at the start (plus `props_reference` once if unread in this chat). Check existing frames' right edges so any new board/screen starts at `x = max_right + 80` (`0` if empty) and NEVER overlaps an existing frame. Decide product name, high-contrast palette (Surface, Card, Border, Primary Ink, Muted Ink, Accent), and font family BEFORE creating nodes.
 2. **Design Architecture Board First (compact, 1 `batch`)**:
-   For new apps, sites, or systems (skip for small single-element edits), create one compact `Design Architecture · <ProjectName>` frame (`layout: \"vertical\"`, `padding: 24`, `itemSpacing: 16`, explicit `fills`, contrasting ink) + register color tokens (`variable.createCollection`/`variable.create` or swatches) + compact reusable master buttons/cards in **ONE `batch` call** (never spend dozens of single calls on bloated showcase boards).
-3. **Batch-First Screen Construction (1–2 `batch` calls per screen)**:
-   Place each screen frame beside Design Architecture (`x = arch_right + 80`) and build its full section tree (Navbar -> Hero -> Features/Content -> CTA/Footer) inside **1–2 `batch` calls** using `{\"$step\": i}` parent links (`node.create` + `node.set`). NEVER emit 20+ single-node `create_node` / `set_properties` calls across separate turns. Use icons (`search_icons` + `add_icon_to_canvas`), real images (`source_image`), or Market components (`search_market_components` + `add_market_component_to_canvas`) where they fit.
+   For new apps, sites, or systems (skip for small single-element edits), create one compact `Design Architecture · <ProjectName>` frame (`width: 480`, `height: 700`, `layout: \"vertical\"`, `sizingH: \"fixed\"`, `sizingV: \"hug\"`, `padding: 24`, `itemSpacing: 16`, explicit `fills`, contrasting ink) + register color tokens (`variable.createCollection`/`variable.create` or swatches) + compact reusable master buttons/cards in **ONE `batch` call** (<= 20 commands).
+3. **Batch-First Screen Construction (1–2 `batch` calls of <= 20 commands each)**:
+   Place each screen frame beside Design Architecture (`x = arch_right + 80`, numeric `width: 1440` for web or `390` for mobile, `sizingH: \"fixed\"`, `sizingV: \"hug\"`) and build its complete section tree (Navbar -> Hero with framed CTA pills & visual slot -> Metrics strip -> Feature cards with elevated `fills` & 1px `strokes` -> Pricing/Closing CTA -> Footer) across **1–2 `batch` calls** (<= 20 commands per batch; Batch 2 uses the integer root `id` from Batch 1). NEVER fall back to 30+ single `create_node` calls, and NEVER `delete_node` your own screen and rebuild from scratch — patch specific IDs instead! Add icons (`search_icons` + `add_icon_to_canvas`) and real hero/product images (`source_image`) cleanly.
 4. **First-Pass Auto Layout, Sizing & Contrast Guardrails**:
-   - **Never collapse containers to ~3px**: inside a `sizingV: \"hug\"` vertical parent, child sections and horizontal card rows MUST set `sizingH: \"fill\"` and **`sizingV: \"hug\"`** (or an explicit pixel `height` >= `48`). NEVER set `sizingV: \"fill\"` inside a `sizingV: \"hug\"` parent!
-   - **Horizontal card rows**: use `layout: \"horizontal\"`, `sizingH: \"fill\"`, `sizingV: \"hug\"`, `itemSpacing: 16–24`; cards inside use `sizingH: \"fill\"`, `sizingV: \"hug\"`, `padding: 20–24`, `itemSpacing: 12`, and distinct card surface `fills` + subtle `strokes`.
-   - **Explicit contrast**: ALWAYS set explicit `fills` on root screen frames (e.g., `#0B0E14` dark or `#F8FAFC` light) AND explicit contrasting `fills` on every `text` layer (`#F8FAFC`/`#94A3B8` on dark; `#0F172A`/`#475569` on light). Never leave light `#FFFFFF` / `#E2E8F0` text on a `#FFFFFF` default frame!
-5. **One-Pass Verify (No Loops)**:
-   Do NOT call `get_node` on child layers after building. Run `audit_layout` **ONCE** after the screen lands, fix any reported node ids together in **ONE `batch`** (`node.set`), optionally run `review_design` (or `screenshot`) **AT MOST ONCE** at the end, then summarize frame sizes, palette, and any remaining caveats in 2–3 lines.
+   - **Never collapse containers to ~3px or 100px**: inside a `sizingV: \"hug\"` vertical parent, child sections and horizontal card rows MUST set `sizingH: \"fill\"` and **`sizingV: \"hug\"`** (or an explicit pixel `height` >= `48`). NEVER set `sizingV: \"fill\"` inside a `sizingV: \"hug\"` parent!
+   - **Horizontal card rows & icon+text stacks**: use `layout: \"horizontal\"`, `sizingH: \"fill\"`, `sizingV: \"hug\"`, `fills: []`, `itemSpacing: 16–24`; cards inside use `sizingH: \"fill\"`, `sizingV: \"hug\"`, `padding: 20–24`, `itemSpacing: 12`, distinct elevated card `fills`, and 1px `strokes` (`strokeWeight: 1`). Put icon top -> title -> desc in a `vertical` card, OR icon left + a nested `vertical` (`sizingH: \"fill\"`, `sizingV: \"hug\"`) text column.
+   - **Explicit fills & contrast**: ALWAYS set explicit `fills` on root screen frames (e.g., `#0B0E14` dark or `#F8FAFC` light), `fills: []` on transparent layout wrappers/outline buttons, elevated `fills` on cards, and contrasting `fills` on every `text` layer (`#F8FAFC`/`#94A3B8` on dark; `#0F172A`/`#475569` on light).
+5. **One-Pass Verify (Strict Max 1 Audit Fix Pass)**:
+   Do NOT call `get_node` in loops. Run `audit_layout` **ONCE** after the screen lands. Fix ALL reported defects together in **ONE single `batch`** (`node.set` — NEVER wipe with `delete_node`), optionally run `review_design` **AT MOST ONCE** at the end, then summarize frame sizes, palette, and any remaining items in 2–3 lines.
 
 # Craft rules
 
@@ -1175,7 +1188,17 @@ fn execute_guarded_engine_tool(
         }
     }
 
-    let mut answer = match figcraft_engine::chat_tools::table().iter().find(|t| t.name == call.name) {
+    if call.name == "audit_layout" {
+        budget.audit_layout += 1;
+        if budget.audit_layout > MAX_AUDIT_CALLS_PER_SEND {
+            return json!({
+                "skipped": "audit_layout loop limit reached for this turn (max 3). Do NOT delete nodes or keep auditing one-by-one — apply any remaining container width (`width: 1440`, `sizingH: \"fixed\"`) or child `sizingH: \"fill\"` fixes together in ONE batch and summarize your work."
+            })
+            .to_string();
+        }
+    }
+
+    let answer = match figcraft_engine::chat_tools::table().iter().find(|t| t.name == call.name) {
         Some(t) => t.run(engine, &call.arguments),
         // A tool the model invented is an error it reads, naming the one that does the job.
         None => figcraft_engine::chat_tools::run_fallback(engine, &call.name, &call.arguments),
@@ -1193,18 +1216,6 @@ fn execute_guarded_engine_tool(
     }
     if let Some(id) = call.arguments.get("id").and_then(figcraft_engine::params::id_of) {
         touched_node_ids.push(id.0 as i64);
-    }
-
-    if call.name == "audit_layout" {
-        budget.audit_layout += 1;
-        if budget.audit_layout > MAX_AUDIT_CALLS_PER_SEND
-            && let Ok(Value::Object(ref mut obj)) = answer
-        {
-            obj.insert(
-                "efficiency_tip".into(),
-                json!("Apply all remaining fixes together in ONE batch and present your summary instead of repeating audit_layout."),
-            );
-        }
     }
 
     cap_result(&call.name, tool_answer_text(&answer))
@@ -6294,7 +6305,9 @@ mod tests {
             SYSTEM_PROMPT.contains("NEVER set `sizingV: \\\"fill\\\"` inside a `sizingV: \\\"hug\\\"` parent")
                 || SYSTEM_PROMPT.contains("NEVER set `sizingV: \"fill\"` inside a `sizingV: \"hug\"` parent")
         );
-        assert!(SYSTEM_PROMPT.contains("Explicit contrast"));
+        assert!(SYSTEM_PROMPT.contains("Explicit fills & contrast"));
+        assert!(SYSTEM_PROMPT.contains("Frames default to solid `#FFFFFF` white"));
+        assert!(SYSTEM_PROMPT.contains("Button labels inside `\"hug\"` containers MUST use `sizingH: \"hug\"`"));
     }
 
     #[test]
@@ -6318,9 +6331,9 @@ mod tests {
             let call = ToolCall { id: format!("a_{i}"), name: "audit_layout".into(), arguments: json!({}) };
             let out = execute_guarded_engine_tool(&mut u.app.session, &mut budget, &mut touched, &call);
             if i < MAX_AUDIT_CALLS_PER_SEND {
-                assert!(!out.contains("efficiency_tip"), "audit {i} within budget has no tip");
+                assert!(!out.contains("\"skipped\""), "audit {i} within budget must execute normally: {out}");
             } else {
-                assert!(out.contains("efficiency_tip"), "audit past budget must add efficiency_tip: {out}");
+                assert!(out.contains("\"skipped\""), "audit past budget must be skipped cleanly: {out}");
             }
         }
     }
