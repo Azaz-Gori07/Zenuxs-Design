@@ -54,7 +54,7 @@ fn relative_times_at_each_boundary() {
 #[test]
 fn columns_follow_the_width() {
     for (width, columns) in
-        [(100.0, 1), (219.0, 1), (300.0, 1), (459.0, 1), (460.0, 2), (699.0, 2), (700.0, 3), (800.0, 3), (1120.0, 4), (1600.0, 6), (3000.0, 11)]
+        [(100.0, 1), (209.0, 1), (300.0, 1), (439.0, 1), (440.0, 2), (669.0, 2), (670.0, 3), (800.0, 3), (1120.0, 4), (1600.0, 7), (3000.0, 12)]
     {
         let (n, card) = grid_columns(width);
         assert_eq!(n, columns, "{width}");
@@ -67,9 +67,9 @@ fn columns_follow_the_width() {
     // Nonsense widths still give one column.
     assert_eq!(grid_columns(f32::NAN).0, 1);
     assert_eq!(grid_columns(-5.0).0, 1);
-    // A card's picture is 16:9 over a 52-point footer.
+    // A card's picture is 16:9 over a 48-point footer.
     let (picture, card) = crate::home_recents::card_heights(256.0);
-    assert_eq!((picture, card), (144.0, 196.0));
+    assert_eq!((picture, card), (144.0, 192.0));
 }
 
 fn shown(path: &str, modified: Option<u64>, created: Option<u64>) -> Shown {

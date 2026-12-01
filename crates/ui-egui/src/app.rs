@@ -343,6 +343,7 @@ impl FigApp {
         let backdrop = self.workspace_backdrop(&ctx, &t);
         let prev_sep_stroke = ui.style().visuals.widgets.noninteractive.bg_stroke;
         // Hide egui's 1px vertical panel separator visually over the continuous canvas while preserving layout widths.
+        ctx.global_style_mut(|s| s.visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, egui::Color32::TRANSPARENT));
         ui.style_mut().visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, egui::Color32::TRANSPARENT);
         if left_open {
             if !narrow {
@@ -374,6 +375,7 @@ impl FigApp {
             });
         }
         ui.style_mut().visuals.widgets.noninteractive.bg_stroke = prev_sep_stroke;
+        ctx.global_style_mut(|s| s.visuals.widgets.noninteractive.bg_stroke = prev_sep_stroke);
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(backdrop)).show(ui, |ui| {
             let worker = self.worker.take();
             let mut worker = worker.unwrap_or_else(|| render_worker::Worker::new(ctx.clone()));

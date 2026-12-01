@@ -122,9 +122,9 @@ pub fn right_panel(app: &mut FigApp, ui: &mut Ui) {
     let t = Tokens::get(ui.ctx());
     let edge = ui.max_rect();
     let avail_h = edge.height();
-    let top_pad = 10.0;
-    let card_h = (avail_h - 42.0).clamp(220.0, 804.0);
-    let card = Rect::from_min_max(pos2(edge.min.x + 4.0, edge.min.y + top_pad), pos2(edge.max.x - 4.0, edge.min.y + top_pad + card_h));
+    let top_pad = 14.0;
+    let card_h = (avail_h - 50.0).clamp(220.0, 792.0);
+    let card = Rect::from_min_max(pos2(edge.min.x + 6.0, edge.min.y + top_pad), pos2(edge.max.x - 10.0, edge.min.y + top_pad + card_h));
     app.ui.right_panel_rect = Some(Rect::from_min_max(pos2(edge.min.x, card.min.y), pos2(edge.max.x, card.max.y)));
     if card.width() >= 40.0 && card.height() >= 40.0 {
         crate::theme::paint_liquid_glass(ui.painter(), card, 16, &t, app.reduce_motion(), false);

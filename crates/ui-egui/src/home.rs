@@ -448,25 +448,47 @@ fn ai_omnibar(app: &mut FigApp, ui: &mut Ui, t: &Tokens) {
     }
     x = sr.max.x + 8.0;
 
+    let seg_w_limit = rect.max.x - 190.0;
+    let mut seg_items: Vec<(u8, &str, f32)> = Vec::new();
+    let mut seg_x = x;
     for (idx, pname) in [(1u8, "Mobile"), (2u8, "Web"), (3u8, "Tokens")] {
-        let on = app.ui.home_view.ai_platform == idx;
         let g = ui.painter().layout_no_wrap(pname.into(), semibold(11.0), t.text);
-        let pr = Rect::from_min_size(pos2(x, bar_y - 12.0), vec2(g.size().x + 14.0, 24.0));
-        if pr.max.x + 190.0 > rect.max.x {
+        let w = g.size().x + 16.0;
+        if seg_x + w + 8.0 > seg_w_limit {
             break;
         }
-        let presp = ui.interact(pr, ui.scope_id().with(("home_plat", idx)), Sense::click());
-        if on {
-            ui.painter().rect_filled(pr, CornerRadius::same(12), t.selected_row);
-            ui.painter().rect_stroke(pr, CornerRadius::same(12), Stroke::new(1.0, t.border_strong), StrokeKind::Inside);
-        } else if presp.hovered() {
-            ui.painter().rect_filled(pr, CornerRadius::same(12), t.hover);
+        seg_items.push((idx, pname, w));
+        seg_x += w + 2.0;
+    }
+    if !seg_items.is_empty() {
+        let group_w = seg_items.iter().map(|(_, _, w)| *w).sum::<f32>() + (seg_items.len().saturating_sub(1) as f32) * 2.0 + 4.0;
+        let group_r = Rect::from_min_size(pos2(x, bar_y - 13.0), vec2(group_w, 26.0));
+        ui.painter().rect_filled(group_r, CornerRadius::same(13), t.field);
+        ui.painter().rect_stroke(group_r, CornerRadius::same(13), Stroke::new(1.0, t.border), StrokeKind::Inside);
+        let mut sx = group_r.min.x + 2.0;
+        for (idx, pname, w) in seg_items {
+            let on = app.ui.home_view.ai_platform == idx;
+            let pr = Rect::from_min_size(pos2(sx, bar_y - 11.0), vec2(w, 22.0));
+            let presp = ui.interact(pr, ui.scope_id().with(("home_plat", idx)), Sense::click());
+            if on {
+                ui.painter().rect_filled(pr, CornerRadius::same(11), t.accent);
+            } else if presp.hovered() {
+                ui.painter().rect_filled(pr, CornerRadius::same(11), t.hover);
+            }
+            let col = if on {
+                t.accent_on
+            } else if presp.hovered() {
+                t.text
+            } else {
+                t.text_secondary
+            };
+            ui.painter().text(pr.center(), Align2::CENTER_CENTER, pname, semibold(11.0), col);
+            if presp.clicked() {
+                app.ui.home_view.ai_platform = if on { 0 } else { idx };
+            }
+            sx += w + 2.0;
         }
-        ui.painter().galley(pr.center() - g.size() / 2.0, g, if on { t.text } else { t.text_secondary });
-        if presp.clicked() {
-            app.ui.home_view.ai_platform = if on { 0 } else { idx };
-        }
-        x = pr.max.x + 4.0;
+        x = group_r.max.x + 8.0;
     }
 
     let can = !app.ui.home_view.ai_prompt.trim().is_empty();
@@ -484,14 +506,17 @@ fn ai_omnibar(app: &mut FigApp, ui: &mut Ui, t: &Tokens) {
 
     let gresp = ui.interact(gen_r, ui.scope_id().with("home_ai_generate"), Sense::click()).tip("Create a new design file and start generating");
     let gen_bg = if !can {
-        t.hover
+        if gresp.hovered() { t.hover } else { t.field }
     } else if gresp.hovered() {
         t.accent_hover
     } else {
         t.accent
     };
     ui.painter().rect_filled(gen_r, CornerRadius::same(14), gen_bg);
-    ui.painter().text(gen_r.center(), Align2::CENTER_CENTER, "Generate →", semibold(11.5), if can { t.accent_on } else { t.text_tertiary });
+    if !can {
+        ui.painter().rect_stroke(gen_r, CornerRadius::same(14), Stroke::new(1.0, t.border_strong), StrokeKind::Inside);
+    }
+    ui.painter().text(gen_r.center(), Align2::CENTER_CENTER, "Generate →", semibold(11.5), if can { t.accent_on } else { t.text_secondary });
 
     let enter_send = focused && ui.input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.shift);
     if can && (gresp.clicked() || enter_send) {
@@ -561,8 +586,9 @@ fn recents(app: &mut FigApp, ui: &mut Ui, t: &Tokens) {
     if open {
         app.open_dialog();
     }
-    ui.add_space(48.0);
-    if crate::home_recents::listed(&app.session.prefs.recent_files).next().is_none() {
+    let has_recents = crate::home_recents::listed(&app.session.prefs.recent_files).next().is_some();
+    ui.add_space(if has_recents { 72.0 } else { 44.0 });
+    if !has_recents {
         // A first run: nothing to reopen yet, so offer starter templates immediately below the CTA pills.
         subheading(ui, t, tr("Start from a template"));
         let shown: Vec<&Template> = TEMPLATES.iter().take(FIRST_RUN).collect();

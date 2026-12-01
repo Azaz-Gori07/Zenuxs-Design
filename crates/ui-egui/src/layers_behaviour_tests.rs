@@ -339,7 +339,7 @@ fn renaming_several_layers_opens_the_rename_dialog() {
 fn page_row(u: &mut Ui, page: NodeId, back: NodeId) -> Pos2 {
     u.app.session.execute("page.select", &json!({"id": back})).unwrap();
     u.frame(vec![]);
-    for y in (184..440).step_by(4) {
+    for y in (190..440).step_by(4) {
         let p = Pos2::new(150.0, y as f32);
         u.button(p, true);
         u.button(p, false);
@@ -363,7 +363,7 @@ fn pages_search_button_opens_the_filter_and_escape_clears_it() {
     let mut u = Ui::new(s);
 
     // The search icon in the Pages header opens the page-name field, not Find and Replace.
-    click(&mut u, Pos2::new(190.0, 158.0), Modifiers::NONE);
+    click(&mut u, Pos2::new(190.0, 166.0), Modifiers::NONE);
     assert!(u.app.ui.page_search, "the Pages search is open");
     assert!(u.app.ui.find.is_none(), "page search does not open Find and Replace");
     u.frame(vec![Event::Text("COMPON".into())]);
@@ -396,7 +396,7 @@ fn escape_in_the_pages_search_does_not_reach_the_canvas() {
     let r = rect(&mut s, "r", 0.0, None);
     s.execute("select.set", &json!({"ids": [r]})).unwrap();
     let mut u = Ui::new(s);
-    click(&mut u, Pos2::new(190.0, 158.0), Modifiers::NONE);
+    click(&mut u, Pos2::new(190.0, 166.0), Modifiers::NONE);
     assert!(u.app.ui.page_search);
     u.frame(vec![Event::Text("x".into())]);
     u.frame(vec![Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }]);
@@ -420,7 +420,7 @@ fn pages_search_filters_page_names_case_insensitively() {
     assert!(!text.iter().any(|(label, _, _)| label == "Library"), "nonmatching pages are filtered out");
 
     // Search leaves only Components; the active page starts as Library.
-    for y in (184..440).step_by(4) {
+    for y in (190..440).step_by(4) {
         let p = Pos2::new(150.0, y as f32);
         u.button(p, true);
         u.button(p, false);

@@ -42,14 +42,14 @@ fn pill(u: &Ui) -> Rect {
 /// groups with flyouts, 8 between): move, ink, sticky, shapes, connector, text, section, stamp,
 /// comment.
 fn group_x(u: &Ui, i: usize) -> f32 {
-    const WIDTHS: [f32; 9] = [64.0, 64.0, 64.0, 64.0, 46.0, 46.0, 46.0, 64.0, 46.0];
-    pill(u).min.x + 12.0 + WIDTHS.iter().take(i).sum::<f32>()
+    const WIDTHS: [f32; 9] = [68.0, 68.0, 68.0, 68.0, 50.0, 50.0, 50.0, 68.0, 50.0];
+    pill(u).min.x + 14.0 + WIDTHS.iter().take(i).sum::<f32>()
 }
 
 /// Open group `i`'s flyout from its caret and click option `n` in it (a row of 32-wide cells, 4
 /// apart, 8 in from the flyout's edge, the flyout's bottom 8 above the pill).
 fn pick_option(u: &mut Ui, i: usize, n: usize, of: usize) {
-    let caret = pos2(group_x(u, i) + 46.0, pill(u).center().y);
+    let caret = pos2(group_x(u, i) + 48.0, pill(u).center().y);
     click(u, caret);
     // Rows of up to eight, the last one just above the toolbar.
     let (row, col, rows) = (n / 8, n % 8, of.div_ceil(8));
@@ -82,10 +82,10 @@ fn the_board_toolbar_picks_tools_with_their_colours_shapes_and_stamps() {
     pick_option(&mut u, 7, 1, Stamp::ALL.len());
     assert_eq!((u.app.session.tool.tool, u.app.session.tool.board.stamp), (ToolId::Stamp, Stamp::Heart));
     // The connector's button picks it; the ink group's flyout lists the marker's siblings.
-    let connector = pos2(group_x(&u, 4) + 18.0, pill(&u).center().y);
+    let connector = pos2(group_x(&u, 4) + 19.0, pill(&u).center().y);
     click(&mut u, connector);
     assert_eq!(u.app.session.tool.tool, ToolId::Connector);
-    let ink_caret = pos2(group_x(&u, 1) + 46.0, pill(&u).center().y);
+    let ink_caret = pos2(group_x(&u, 1) + 48.0, pill(&u).center().y);
     click(&mut u, ink_caret);
     assert_eq!(u.app.ui.tool_flyout, Some("ink"));
 }

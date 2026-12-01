@@ -157,26 +157,26 @@ impl Tokens {
     pub fn dark() -> Self {
         Self {
             dark: true,
-            bg: Color32::from_rgb(0x11, 0x11, 0x13),
-            panel: Color32::from_rgb(0x13, 0x13, 0x16),
-            canvas: Color32::from_rgb(0x14, 0x14, 0x16),
-            border: Color32::from_rgb(0x26, 0x26, 0x2A),
-            border_strong: Color32::from_rgb(0x38, 0x38, 0x3E),
+            bg: Color32::from_rgb(0x0E, 0x0F, 0x12),
+            panel: Color32::from_rgb(0x1C, 0x1E, 0x24),
+            canvas: Color32::from_rgb(0x10, 0x11, 0x14),
+            border: Color32::from_rgb(0x32, 0x35, 0x40),
+            border_strong: Color32::from_rgb(0x46, 0x4A, 0x57),
             text: Color32::from_rgb(0xF4, 0xF4, 0xF5),
-            text_secondary: Color32::from_rgb(0xB4, 0xB4, 0xBC),
-            text_tertiary: Color32::from_rgb(0x88, 0x88, 0x92),
+            text_secondary: Color32::from_rgb(0xBC, 0xBE, 0xC6),
+            text_tertiary: Color32::from_rgb(0x90, 0x92, 0x9C),
             icon: Color32::from_rgb(0xF4, 0xF4, 0xF5),
-            icon_secondary: Color32::from_rgb(0xA1, 0xA1, 0xAA),
-            hover: Color32::from_rgb(0x22, 0x22, 0x26),
-            pressed: Color32::from_rgb(0x2C, 0x2C, 0x32),
-            field: Color32::from_rgb(0x1D, 0x1D, 0x21),
-            field_hover_border: Color32::from_rgb(0x3C, 0x3C, 0x44),
+            icon_secondary: Color32::from_rgb(0xA8, 0xAA, 0xB4),
+            hover: Color32::from_rgb(0x2C, 0x2F, 0x38),
+            pressed: Color32::from_rgb(0x36, 0x3A, 0x45),
+            field: Color32::from_rgb(0x24, 0x26, 0x2E),
+            field_hover_border: Color32::from_rgb(0x4B, 0x50, 0x5E),
             accent: ACCENT,
             accent_hover: Color32::WHITE,
             accent_on: ACCENT_ON,
             accent_text: ACCENT,
-            selected_row: Color32::from_rgb(0x25, 0x25, 0x2A),
-            selected_row_child: Color32::from_rgb(0x1D, 0x1D, 0x22),
+            selected_row: Color32::from_rgb(0x2B, 0x2E, 0x37),
+            selected_row_child: Color32::from_rgb(0x22, 0x24, 0x2C),
             component: Color32::from_rgb(0xD2, 0x7C, 0xFF),
             component_row: Color32::from_rgb(0x3E, 0x30, 0x52),
             component_row_child: Color32::from_rgb(0x36, 0x2B, 0x47),
@@ -184,19 +184,19 @@ impl Tokens {
             success: DEV_READY,
             warning: Color32::from_rgb(0xFF, 0xCD, 0x29),
             guide: Color32::from_rgb(0xF2, 0x48, 0x22),
-            tab_bar: Color32::from_rgb(0x0E, 0x0E, 0x10),
-            tab_active: Color32::from_rgb(0x24, 0x24, 0x29),
+            tab_bar: Color32::from_rgb(0x0D, 0x0E, 0x10),
+            tab_active: Color32::from_rgb(0x28, 0x2B, 0x34),
             shadow: Color32::from_black_alpha(110),
-            menu: Color32::from_rgb(0x16, 0x16, 0x19),
+            menu: Color32::from_rgb(0x1D, 0x1F, 0x25),
             menu_text: Color32::from_rgb(0xF4, 0xF4, 0xF5),
-            menu_hover: Color32::from_rgb(0x25, 0x25, 0x2B),
-            menu_dim: Color32::from_rgb(0x94, 0x94, 0x9E),
+            menu_hover: Color32::from_rgb(0x2C, 0x2F, 0x38),
+            menu_dim: Color32::from_rgb(0x98, 0x9A, 0xA4),
             focus: ACCENT,
-            chat_user: Color32::from_rgb(0x26, 0x26, 0x2B),
+            chat_user: Color32::from_rgb(0x2B, 0x2E, 0x37),
             chat_user_text: Color32::from_rgb(0xF4, 0xF4, 0xF5),
-            chat_ai: Color32::from_rgb(0x19, 0x19, 0x1D),
+            chat_ai: Color32::from_rgb(0x1E, 0x20, 0x27),
             chat_ai_text: Color32::from_rgb(0xF4, 0xF4, 0xF5),
-            chat_tool: Color32::from_rgb(0x1E, 0x1E, 0x23),
+            chat_tool: Color32::from_rgb(0x24, 0x26, 0x2E),
         }
     }
 
@@ -209,7 +209,7 @@ impl Tokens {
 /// fill with opaque fallback when `reduce_motion` is on, specular top sheen, and hairline rim).
 pub fn paint_liquid_glass(painter: &egui::Painter, rect: egui::Rect, radius: u8, t: &Tokens, reduce_motion: bool, prominent: bool) {
     let r = f32::from(radius);
-    let shadows = if t.dark { [(10.0, 10u8), (5.0, 20), (1.5, 34)] } else { [(8.0, 6u8), (4.0, 12), (1.0, 18)] };
+    let shadows = if t.dark { [(10.0, 12u8), (5.0, 22), (1.5, 36)] } else { [(8.0, 6u8), (4.0, 12), (1.0, 18)] };
     for (expand, alpha) in shadows {
         painter.rect_filled(
             rect.expand(expand).translate(egui::vec2(0.0, expand * 0.45)),
@@ -221,7 +221,7 @@ pub fn paint_liquid_glass(painter: &egui::Painter, rect: egui::Rect, radius: u8,
     let fill = if reduce_motion {
         t.panel
     } else if t.dark {
-        Color32::from_rgba_unmultiplied(t.panel.r(), t.panel.g(), t.panel.b(), if prominent { 240 } else { 228 })
+        Color32::from_rgba_unmultiplied(0x20, 0x22, 0x29, if prominent { 244 } else { 234 })
     } else {
         Color32::from_rgba_unmultiplied(t.panel.r(), t.panel.g(), t.panel.b(), if prominent { 246 } else { 236 })
     };
@@ -231,12 +231,12 @@ pub fn paint_liquid_glass(painter: &egui::Painter, rect: egui::Rect, radius: u8,
     if !reduce_motion && rect.height() >= 18.0 {
         let sheen_h = (rect.height() * 0.36).clamp(8.0, 20.0);
         let sheen = egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), sheen_h));
-        let top_col = if t.dark { Color32::from_white_alpha(8) } else { Color32::from_white_alpha(72) };
+        let top_col = if t.dark { Color32::from_white_alpha(12) } else { Color32::from_white_alpha(72) };
         painter.rect_filled(sheen, egui::CornerRadius { nw: radius, ne: radius, sw: 0, se: 0 }, top_col);
     }
 
     let rim =
-        if t.dark { Color32::from_white_alpha(if prominent { 42 } else { 32 }) } else { Color32::from_black_alpha(if prominent { 28 } else { 22 }) };
+        if t.dark { Color32::from_white_alpha(if prominent { 48 } else { 38 }) } else { Color32::from_black_alpha(if prominent { 28 } else { 22 }) };
     painter.rect_stroke(rect, egui::CornerRadius::same(radius), Stroke::new(1.0, rim), egui::StrokeKind::Inside);
 
     if rect.width() > r * 2.0 + 4.0 {

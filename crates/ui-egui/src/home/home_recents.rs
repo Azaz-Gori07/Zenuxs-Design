@@ -26,10 +26,10 @@ use crate::widgets;
 /// The gap between cards, across and down.
 pub const GAP: f32 = 20.0;
 /// The narrowest and widest a card gets (columns come and go to keep cards within these).
-pub const CARD_MIN: f32 = 220.0;
-pub const CARD_MAX: f32 = 264.0;
+pub const CARD_MIN: f32 = 210.0;
+pub const CARD_MAX: f32 = 248.0;
 /// The footer under a card's picture: its icon, name and time.
-const FOOTER_H: f32 = 52.0;
+const FOOTER_H: f32 = 48.0;
 /// A table row, and the table's header.
 const ROW_H: f32 = 44.0;
 const HEADER_H: f32 = 32.0;
