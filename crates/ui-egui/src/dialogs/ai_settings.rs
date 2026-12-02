@@ -1336,17 +1336,27 @@ fn skills_tab(app: &mut FigApp, ui: &mut Ui, editor: &mut Editor, ran: &mut Vec<
 
     let store = app.session.prefs.ai.skills.clone();
     for skill in store.all() {
-        ui.horizontal(|ui| {
-            if widgets::checkbox(ui, skill.enabled, &skill.display_name) {
-                ran.push(("ai.skill.toggle".into(), serde_json::json!({"id": skill.id, "enabled": !skill.enabled})));
-            }
-            if !skill.description.is_empty() {
-                ui.label(text_secondary(t, &skill.description));
-            }
-            if !skill.is_default && widgets::button(ui, tr("Remove"), false, false).clicked() {
-                ran.push(("ai.skill.remove".into(), serde_json::json!({"id": skill.id})));
-            }
-        });
+        egui::Frame::NONE
+            .fill(t.field)
+            .corner_radius(CornerRadius::same(6))
+            .inner_margin(egui::Margin::symmetric(10, 8))
+            .show(ui, |ui| {
+                ui.set_width((ui.available_width() - 4.0).max(200.0));
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new(&skill.display_name).size(12.0).color(t.text));
+                    if !skill.is_default {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if widgets::button(ui, tr("Remove"), false, false).clicked() {
+                                ran.push(("ai.skill.remove".into(), serde_json::json!({"id": skill.id})));
+                            }
+                        });
+                    }
+                });
+                if !skill.description.is_empty() {
+                    ui.label(text_secondary(t, &skill.description));
+                }
+            });
+        ui.add_space(4.0);
     }
 
     // A new one, written here.
