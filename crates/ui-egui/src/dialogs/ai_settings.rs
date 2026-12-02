@@ -747,36 +747,47 @@ fn plugins_tab(app: &mut FigApp, ui: &mut Ui, t: &Tokens) {
     widgets::label(ui, tr("A curated directory of plugins. Plugins run in sycnUI's sandbox; install only ones you trust."), t.text_secondary);
     ui.add_space(6.0);
     let installed: Vec<&str> = app.session.prefs.plugins.iter().map(|p| p.manifest.id.as_str()).collect();
-    egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
-        for entry in figcraft_ai::plugin_catalog::catalog() {
-            ui.group(|ui| {
+    let card_w = (ui.available_width() - 8.0).max(200.0);
+    for entry in figcraft_ai::plugin_catalog::catalog() {
+        egui::Frame::NONE
+            .fill(t.field)
+            .stroke(egui::Stroke::new(1.0, t.border))
+            .corner_radius(CornerRadius::same(8))
+            .inner_margin(egui::Margin::symmetric(12, 10))
+            .show(ui, |ui| {
+                ui.set_width((card_w - 24.0).max(180.0));
                 ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new(&entry.name).strong());
+                    ui.label(egui::RichText::new(&entry.name).size(12.5).color(t.text).strong());
                     ui.label(egui::RichText::new(format!("v{}", entry.version)).color(t.text_secondary).size(11.0));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let status = match &entry.runtime {
+                            figcraft_ai::PluginRuntime::Wasm { .. } => {
+                                if installed.contains(&entry.id.as_str()) {
+                                    tr("Installed").to_string()
+                                } else {
+                                    tr("Available").to_string()
+                                }
+                            }
+                            figcraft_ai::PluginRuntime::Unavailable { reason } => {
+                                trf("Unavailable: {reason}", &[("reason", reason)]).to_string()
+                            }
+                        };
+                        ui.label(egui::RichText::new(status).color(t.text_secondary).size(11.0));
+                    });
                 });
                 ui.label(egui::RichText::new(entry.category.label()).color(t.text_tertiary).size(11.0));
-                ui.label(&entry.description);
+                ui.add_space(2.0);
+                ui.label(egui::RichText::new(&entry.description).size(11.5).color(t.text));
+                ui.add_space(2.0);
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(egui::RichText::new(tr("Permissions")).color(t.text_secondary).size(11.0));
+                    ui.label(egui::RichText::new(tr("Permissions:")).color(t.text_secondary).size(11.0));
                     for permission in &entry.permissions {
-                        ui.label(egui::RichText::new(permission).color(t.text_tertiary).size(10.0));
+                        ui.label(egui::RichText::new(permission).color(t.text_tertiary).size(10.5));
                     }
                 });
-                let status = match &entry.runtime {
-                    figcraft_ai::PluginRuntime::Wasm { .. } => {
-                        if installed.contains(&entry.id.as_str()) {
-                            tr("Installed").to_string()
-                        } else {
-                            tr("Available").to_string()
-                        }
-                    }
-                    figcraft_ai::PluginRuntime::Unavailable { reason } => trf("Unavailable: {reason}", &[("reason", reason)]).to_string(),
-                };
-                ui.label(egui::RichText::new(status).color(t.text_secondary).size(11.0));
             });
-            ui.add_space(4.0);
-        }
-    });
+        ui.add_space(6.0);
+    }
 }
 
 // ---------- Storage ----------
@@ -1335,15 +1346,17 @@ fn skills_tab(app: &mut FigApp, ui: &mut Ui, editor: &mut Editor, ran: &mut Vec<
     ui.add_space(4.0);
 
     let store = app.session.prefs.ai.skills.clone();
+    let card_w = (ui.available_width() - 8.0).max(200.0);
     for skill in store.all() {
         egui::Frame::NONE
             .fill(t.field)
-            .corner_radius(CornerRadius::same(6))
-            .inner_margin(egui::Margin::symmetric(10, 8))
+            .stroke(egui::Stroke::new(1.0, t.border))
+            .corner_radius(CornerRadius::same(8))
+            .inner_margin(egui::Margin::symmetric(12, 8))
             .show(ui, |ui| {
-                ui.set_width((ui.available_width() - 4.0).max(200.0));
+                ui.set_width((card_w - 24.0).max(180.0));
                 ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new(&skill.display_name).size(12.0).color(t.text));
+                    ui.label(egui::RichText::new(&skill.display_name).size(12.0).color(t.text).strong());
                     if !skill.is_default {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if widgets::button(ui, tr("Remove"), false, false).clicked() {
@@ -1499,13 +1512,35 @@ fn skills_tab(app: &mut FigApp, ui: &mut Ui, editor: &mut Editor, ran: &mut Vec<
         tr("Typing /command in a chat message activates the skill's knowledge for that request. Plain language activates one too, by its triggers."),
         t.text_secondary,
     );
+    ui.add_space(6.0);
     let router = figcraft_ai::skills::SkillRouter::default();
-    for command in router.commands() {
-        ui.horizontal(|ui| {
-            ui.label(format!("/{}", command.command));
-            ui.label(text_secondary(t, &command.description));
+    let cmd_card_w = (ui.available_width() - 8.0).max(200.0);
+    egui::Frame::NONE
+        .fill(t.field)
+        .stroke(egui::Stroke::new(1.0, t.border))
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(egui::Margin::symmetric(12, 8))
+        .show(ui, |ui| {
+            ui.set_width((cmd_card_w - 24.0).max(180.0));
+            let commands = router.commands();
+            let count = commands.len();
+            for (idx, command) in commands.iter().enumerate() {
+                ui.horizontal(|ui| {
+                    ui.allocate_ui(vec2(128.0, 18.0), |ui| {
+                        ui.label(egui::RichText::new(format!("/{}", command.command)).size(12.0).color(t.text).strong());
+                    });
+                    ui.vertical(|ui| {
+                        ui.set_width((cmd_card_w - 160.0).max(120.0));
+                        ui.label(text_secondary(t, &command.description));
+                    });
+                });
+                if idx + 1 < count {
+                    ui.add_space(4.0);
+                    ui.separator();
+                    ui.add_space(4.0);
+                }
+            }
         });
-    }
     edited
 }
 
