@@ -209,19 +209,24 @@ pub fn window(app: &mut FigApp, ctx: &egui::Context) {
     let mut editor = std::mem::take(&mut app.ui.ai_settings);
     let mut ran: Vec<(String, serde_json::Value)> = Vec::new();
 
-    egui::Window::new(tr("AI & Agents"))
+    let mut close_requested = false;
+    egui::Window::new(tr("Settings"))
         .open(&mut open)
         .id(egui::Id::unique("ai_settings"))
-        .default_width(500.0)
-        .default_height(560.0)
-        .min_width(420.0)
-        .min_height(350.0)
-        .resizable(true)
+        .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
+        .fixed_size(vec2(760.0, 580.0))
+        .resizable(false)
         .collapsible(false)
         .show(ctx, |ui| {
-            ui.set_width(ui.available_width().max(480.0));
-            settings_tabs_and_body(app, ui, &mut editor, &mut ran, &t, true);
+            ui.set_width(740.0);
+            ui.set_height(540.0);
+            if settings_tabs_and_body(app, ui, &mut editor, &mut ran, &t, true) {
+                close_requested = true;
+            }
         });
+    if close_requested {
+        open = false;
+    }
 
     app.ui.ai_settings = editor;
     app.ui.ai_settings.open = open;
@@ -242,33 +247,15 @@ pub(crate) fn embedded_page(app: &mut FigApp, ui: &mut Ui) {
         editor.tab = Tab::Automation;
     }
     let mut ran: Vec<(String, serde_json::Value)> = Vec::new();
-    settings_tabs_and_body(app, ui, &mut editor, &mut ran, &t, false);
+    let _ = settings_tabs_and_body(app, ui, &mut editor, &mut ran, &t, false);
     app.ui.ai_settings = editor;
     for (id, params) in ran {
         app.run(&id, params);
     }
 }
 
-fn settings_tabs_and_body(
-    app: &mut FigApp,
-    ui: &mut Ui,
-    editor: &mut Editor,
-    ran: &mut Vec<(String, serde_json::Value)>,
-    t: &Tokens,
-    inner_scroll: bool,
-) {
-    drain_storage_job(app, editor);
-    drain_account_job(app, editor);
-    egui::ScrollArea::horizontal().id_salt(("ai_settings_tabs_scroll", inner_scroll)).auto_shrink([false, true]).show(ui, |ui| {
-        let min_w = 640.0f32.max(ui.available_width());
-        ui.set_width(min_w);
-        let tabs = Tab::all().iter().map(|t| t.label()).collect::<Vec<_>>();
-        if let Some(i) = widgets::segmented_text(ui, &tabs, editor.tab_index()) {
-            editor.set_tab(Tab::all()[i]);
-        }
-    });
-    ui.add_space(10.0);
-    let mut draw_tab = |ui: &mut Ui| match editor.tab {
+fn draw_settings_tab(app: &mut FigApp, ui: &mut Ui, editor: &mut Editor, ran: &mut Vec<(String, serde_json::Value)>, t: &Tokens) {
+    match editor.tab {
         Tab::General => general_tab(app, ui, ran, t),
         Tab::Models => models_tab(app, ui, editor, ran, t),
         Tab::Media => media_tab(app, ui, editor, ran, t),
@@ -281,12 +268,79 @@ fn settings_tabs_and_body(
         }
         Tab::Usage => usage_tab(app, ui, t),
         Tab::Diagnostics => diagnostics_tab(app, ui, ran, t),
-    };
-    if inner_scroll {
-        egui::ScrollArea::vertical().id_salt("ai_settings_content_scroll").auto_shrink([false, true]).show(ui, draw_tab);
-    } else {
-        draw_tab(ui);
     }
+}
+
+/// Returns `true` when the user clicks `Done` in modal mode.
+fn settings_tabs_and_body(
+    app: &mut FigApp,
+    ui: &mut Ui,
+    editor: &mut Editor,
+    ran: &mut Vec<(String, serde_json::Value)>,
+    t: &Tokens,
+    inner_scroll: bool,
+) -> bool {
+    drain_storage_job(app, editor);
+    drain_account_job(app, editor);
+    let mut done_clicked = false;
+
+    if inner_scroll {
+        ui.label(egui::RichText::new(tr("Manage integrations, AI models, and app preferences.")).size(11.5).color(t.text_secondary));
+        ui.add_space(8.0);
+        let body_h = (ui.available_height() - 40.0).max(260.0);
+        ui.allocate_ui(vec2(ui.available_width(), body_h), |ui| {
+            ui.horizontal_top(|ui| {
+                egui::Frame::NONE.fill(t.field).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::same(6)).show(ui, |ui| {
+                    ui.set_width(156.0);
+                    ui.set_min_height((body_h - 12.0).max(200.0));
+                    for &tab in Tab::all() {
+                        let active = editor.tab == tab;
+                        let fill = if active { t.hover } else { egui::Color32::TRANSPARENT };
+                        let text_col = if active { t.text } else { t.text_secondary };
+                        let btn = egui::Button::new(egui::RichText::new(tr(tab.label())).size(12.0).color(text_col))
+                            .fill(fill)
+                            .corner_radius(CornerRadius::same(6))
+                            .min_size(vec2(144.0, 28.0));
+                        if ui.add(btn).clicked() {
+                            editor.set_tab(tab);
+                        }
+                    }
+                });
+                ui.add_space(10.0);
+                let content_w = ui.available_width().max(320.0);
+                ui.allocate_ui(vec2(content_w, body_h), |ui| {
+                    egui::ScrollArea::vertical().id_salt("ai_settings_content_scroll").auto_shrink([false, false]).show(ui, |ui| {
+                        ui.set_width((content_w - 14.0).max(300.0));
+                        draw_settings_tab(app, ui, editor, ran, t);
+                    });
+                });
+            });
+        });
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let done = egui::Button::new(egui::RichText::new(tr("Done")).size(12.0).color(t.accent_on))
+                    .fill(t.accent)
+                    .corner_radius(CornerRadius::same(6))
+                    .min_size(vec2(72.0, 28.0));
+                if ui.add(done).clicked() {
+                    done_clicked = true;
+                }
+            });
+        });
+    } else {
+        egui::ScrollArea::horizontal().id_salt(("ai_settings_tabs_scroll", inner_scroll)).auto_shrink([false, true]).show(ui, |ui| {
+            let min_w = 640.0f32.max(ui.available_width());
+            ui.set_width(min_w);
+            let tabs = Tab::all().iter().map(|t| t.label()).collect::<Vec<_>>();
+            if let Some(i) = widgets::segmented_text(ui, &tabs, editor.tab_index()) {
+                editor.set_tab(Tab::all()[i]);
+            }
+        });
+        ui.add_space(10.0);
+        draw_settings_tab(app, ui, editor, ran, t);
+    }
+    done_clicked
 }
 
 /// Where the current tab sits in the tab list.

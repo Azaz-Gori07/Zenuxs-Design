@@ -3660,13 +3660,16 @@ fn answer(ui: &mut Ui, t: &Tokens, text: &str, width: f32) {
     ui.add_space(6.0);
 }
 
-/// Stop the send in progress. The answer's text so far stays, marked as cut short.
+/// Stop the send in progress. The answer's text so far stays, marked as cut short, and Continue is offered.
 fn stop(app: &mut FigApp) {
     let text = app.ui.chat.take_streaming_text();
     app.session.chat.busy = false;
     if !text.is_empty() {
         let stopped = tr("(stopped)");
         let _ = app.session.chat_append(ChatMessage::assistant(format!("{text}\n\n{stopped}")));
+    }
+    if !app.session.chat_messages().is_empty() {
+        app.ui.chat.resumable = true;
     }
 }
 
