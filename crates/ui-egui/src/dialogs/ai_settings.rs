@@ -768,9 +768,7 @@ fn plugins_tab(app: &mut FigApp, ui: &mut Ui, t: &Tokens) {
                                     tr("Available").to_string()
                                 }
                             }
-                            figcraft_ai::PluginRuntime::Unavailable { reason } => {
-                                trf("Unavailable: {reason}", &[("reason", reason)]).to_string()
-                            }
+                            figcraft_ai::PluginRuntime::Unavailable { reason } => trf("Unavailable: {reason}", &[("reason", reason)]).to_string(),
                         };
                         ui.label(egui::RichText::new(status).color(t.text_secondary).size(11.0));
                     });

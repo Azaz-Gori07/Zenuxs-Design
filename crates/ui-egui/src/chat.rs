@@ -107,6 +107,8 @@ pub struct Panel {
     pub tab_sessions: std::collections::HashMap<u64, TabChatSession>,
     /// Background streaming tasks for other open tabs, keyed by document UID.
     pub background_streamings: std::collections::HashMap<u64, Streaming>,
+    /// Document UIDs whose background AI turn completed while another tab was active.
+    pub unread_tabs: std::collections::HashSet<u64>,
 }
 
 /// Per-send call counters used to prevent small models from looping endlessly on
@@ -179,6 +181,7 @@ impl Default for Panel {
             current_doc_uid: None,
             tab_sessions: std::collections::HashMap::new(),
             background_streamings: std::collections::HashMap::new(),
+            unread_tabs: std::collections::HashSet::new(),
         }
     }
 }
@@ -576,9 +579,11 @@ pub fn sync_active_tab(app: &mut FigApp) {
     let open_uids: std::collections::HashSet<u64> = app.session.docs.iter().map(|d| d.uid).collect();
     app.ui.chat.tab_sessions.retain(|uid, _| open_uids.contains(uid));
     app.ui.chat.background_streamings.retain(|uid, _| open_uids.contains(uid));
+    app.ui.chat.unread_tabs.retain(|uid| open_uids.contains(uid));
 
     // 2. Restore new active tab's state
     if let Some(new_uid) = current_uid {
+        app.ui.chat.unread_tabs.remove(&new_uid);
         if let Some(saved) = app.ui.chat.tab_sessions.remove(&new_uid) {
             app.session.chat = saved.chat_state;
             app.ui.chat.draft = saved.draft;
@@ -1224,9 +1229,8 @@ fn coerce_node_create_params(out: &mut serde_json::Map<String, Value>) {
     {
         out.insert("text".to_string(), v);
     }
-    const ALLOWED_TOP: &[&str] = &[
-        "type", "x", "y", "width", "height", "parent", "index", "name", "text", "characters", "path", "points", "closed", "props", "select",
-    ];
+    const ALLOWED_TOP: &[&str] =
+        &["type", "x", "y", "width", "height", "parent", "index", "name", "text", "characters", "path", "points", "closed", "props", "select"];
     let extra_keys: Vec<String> = out.keys().filter(|k| !ALLOWED_TOP.contains(&k.as_str())).cloned().collect();
     if !extra_keys.is_empty() {
         let mut props_map = match out.remove("props") {
@@ -1295,10 +1299,32 @@ fn coerce_tool_arguments(args: &Value) -> Value {
     out.remove("node_ids");
 
     const NUM_KEYS: &[&str] = &[
-        "x", "y", "width", "height", "w", "h", "radius", "cornerRadius", "fontSize", "opacity",
-        "gap", "padding", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft",
-        "strokeWeight", "id", "parent", "index", "depth", "scale", "fontWeight", "letterSpacing",
-        "lineHeight", "rotation",
+        "x",
+        "y",
+        "width",
+        "height",
+        "w",
+        "h",
+        "radius",
+        "cornerRadius",
+        "fontSize",
+        "opacity",
+        "gap",
+        "padding",
+        "paddingTop",
+        "paddingRight",
+        "paddingBottom",
+        "paddingLeft",
+        "strokeWeight",
+        "id",
+        "parent",
+        "index",
+        "depth",
+        "scale",
+        "fontWeight",
+        "letterSpacing",
+        "lineHeight",
+        "rotation",
     ];
     for key in NUM_KEYS {
         if let Some(Value::String(s)) = out.get(*key) {
@@ -1552,6 +1578,9 @@ fn drain_background_streamings(app: &mut FigApp, ctx: &Context) -> bool {
 
     for uid in finished_uids {
         app.ui.chat.background_streamings.remove(&uid);
+        if app.ui.chat.current_doc_uid != Some(uid) {
+            app.ui.chat.unread_tabs.insert(uid);
+        }
     }
 
     for (uid, next_step) in to_continue {
@@ -2805,7 +2834,9 @@ fn place_media_answer(app: &mut FigApp, call: &ToolCall, text: &str) -> String {
     let Some(data) = answer.get("imageData").and_then(Value::as_str) else {
         if figcraft_engine::chat_tools::is_media_tool(&call.name) && answer.get("error").is_some() {
             let mut annotated = answer.clone();
-            annotated["fallbackHint"] = json!("Image service unavailable or blocked. Create a clean vector illustration or SVG-path artwork inside the target frame using create_node instead of leaving an empty placeholder.");
+            annotated["fallbackHint"] = json!(
+                "Image service unavailable or blocked. Create a clean vector illustration or SVG-path artwork inside the target frame using create_node instead of leaving an empty placeholder."
+            );
             return annotated.to_string();
         }
         return text.to_string();
@@ -4051,10 +4082,10 @@ fn pixel_morph_working(ui: &mut Ui, t: &Tokens, width: f32, running_tools: bool)
     // 5x5 pixel-morphing icon (16x16 area) cycling through 4 shapes:
     // 0: Diamond, 1: Frame, 2: Plus/Spark, 3: Grid
     const SHAPES: [[u8; 25]; 4] = [
-        [0,0,1,0,0, 0,1,1,1,0, 1,1,1,1,1, 0,1,1,1,0, 0,0,1,0,0],
-        [1,1,1,1,1, 1,0,0,0,1, 1,0,1,0,1, 1,0,0,0,1, 1,1,1,1,1],
-        [0,0,1,0,0, 0,0,1,0,0, 1,1,1,1,1, 0,0,1,0,0, 0,0,1,0,0],
-        [1,0,1,0,1, 0,1,0,1,0, 1,0,1,0,1, 0,1,0,1,0, 1,0,1,0,1],
+        [0, 0, 1, 0, 0, 0, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 0, 0, 0, 1, 0, 0],
+        [1, 1, 1, 1, 1, 1, 0, 0, 0, 1, 1, 0, 1, 0, 1, 1, 0, 0, 0, 1, 1, 1, 1, 1, 1],
+        [0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 1, 1, 1, 1, 1, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0],
+        [1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1],
     ];
     let cycle = (time * 1.4) % 4.0;
     let idx_a = (cycle.floor() as usize) % 4;
@@ -6691,5 +6722,49 @@ mod tests {
         let get_call = ToolCall { id: "g1".into(), name: "get_node".into(), arguments: json!({"id": "2", "depth": "2"}) };
         let got = execute_guarded_engine_tool(&mut s, &mut budget, &mut touched, &get_call);
         assert!(!got.contains("invalid parameters") && !got.contains("error"), "string id must coerce to integer node id: {got}");
+    }
+
+    #[test]
+    fn background_tab_completion_sets_unread_and_clears_on_switch() {
+        let mut u = chat_ui();
+        let _ = u.app.session.execute("file.new", &json!({"name": "Tab 1"}));
+        let doc1 = u.app.session.ds().expect("doc1").uid;
+        sync_active_tab(&mut u.app);
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(Event::Done(Ok(ChatResponse {
+            text: "Done in background".into(),
+            tool_calls: Vec::new(),
+            finish_reason: Some("stop".into()),
+            ..Default::default()
+        })))
+        .expect("send");
+        u.app.ui.chat.streaming = Some(Streaming {
+            rx,
+            tx,
+            _thread: None,
+            step: 0,
+            text: String::new(),
+            tool_calls: Vec::new(),
+            results: Vec::new(),
+            mcp_dispatched: false,
+            provider: "test".into(),
+            model: "test-model".into(),
+            doc_uid: doc1,
+            finish_reason: None,
+        });
+
+        let _ = u.app.session.execute("file.new", &json!({"name": "Tab 2"}));
+        sync_active_tab(&mut u.app);
+        assert!(u.app.ui.chat.background_streamings.contains_key(&doc1), "streaming moved to background");
+
+        let ctx = egui::Context::default();
+        let _ = drain(&mut u.app, &ctx);
+        assert!(u.app.ui.chat.unread_tabs.contains(&doc1), "finished background turn sets unread badge");
+
+        let doc1_idx = u.app.session.docs.iter().position(|d| d.uid == doc1).expect("doc1 index");
+        let _ = u.app.session.execute("doc.switch", &json!({"index": doc1_idx}));
+        sync_active_tab(&mut u.app);
+        assert!(!u.app.ui.chat.unread_tabs.contains(&doc1), "switching back clears unread badge");
     }
 }

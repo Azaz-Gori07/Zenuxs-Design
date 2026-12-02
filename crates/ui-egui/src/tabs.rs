@@ -222,6 +222,7 @@ pub fn tab_bar(app: &mut FigApp, ui: &mut Ui) {
             let resp = if live.is_some() || lost { resp.on_hover_text(&label) } else { resp };
             crate::a11y::tab(&resp, &label, active);
             let progress = open_progress(&opening, d.uid, now);
+            let ai_activity = tab_ai_activity(app, d.uid);
             let tab = TabPaint {
                 name,
                 kind: d.doc.kind,
@@ -231,6 +232,7 @@ pub fn tab_bar(app: &mut FigApp, ui: &mut Ui) {
                 live,
                 lost,
                 progress,
+                ai_activity,
             };
             paint_tab(ui, &t, &tab);
             if cresp.clicked() {
@@ -742,6 +744,17 @@ fn tab_label(name: &str, live: Option<bool>) -> String {
     }
 }
 
+/// Whether another tab's AI chat is running in the background (`Some(true)`) or has an unread reply (`Some(false)`).
+fn tab_ai_activity(app: &FigApp, uid: u64) -> Option<bool> {
+    if app.ui.chat.background_streamings.contains_key(&uid) {
+        Some(true)
+    } else if app.ui.chat.unread_tabs.contains(&uid) {
+        Some(false)
+    } else {
+        None
+    }
+}
+
 /// What to draw for one document tab.
 struct TabPaint<'a> {
     name: &'a str,
@@ -757,11 +770,14 @@ struct TabPaint<'a> {
     lost: bool,
     /// How far the opening animation is (0..=1).
     progress: f32,
+    /// `Some(true)` = AI running in background, `Some(false)` = unread AI reply, `None` = idle.
+    ai_activity: Option<bool>,
 }
 
 /// Draws a document tab: background, icon, name, live mark, unsaved dot and close button.
 fn paint_tab(ui: &Ui, t: &Tokens, tab: &TabPaint) {
-    let TabPaint { name, kind, rects: [r, close_r], width: w, state: [active, hovered, close_hovered, dirty], live, lost, progress } = *tab;
+    let TabPaint { name, kind, rects: [r, close_r], width: w, state: [active, hovered, close_hovered, dirty], live, lost, progress, ai_activity } =
+        *tab;
     let mark_w = if live.is_some() || lost { LIVE_MARK_WIDTH } else { 0.0 };
     let paint_r = r.translate(vec2(-28.0 * (1.0 - progress).powi(2), 0.0));
     let painter = ui.painter().with_clip_rect(r);
@@ -782,6 +798,16 @@ fn paint_tab(ui: &Ui, t: &Tokens, tab: &TabPaint) {
         icons::file_mark(kind),
         t.accent_text.linear_multiply(progress),
     );
+    if let Some(running) = ai_activity {
+        let dot_col = if running {
+            let pulse = 0.55 + 0.45 * (ui.input(|i| i.time) as f32 * 4.0).sin().abs();
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(60));
+            t.accent.gamma_multiply(pulse)
+        } else {
+            t.accent
+        };
+        painter.circle_filled(pos2(paint_r.min.x + 23.0, paint_r.center().y - 6.0), 3.2, dot_col.linear_multiply(progress));
+    }
     // The unsaved-changes dot follows the name on screen, whichever way the name reads.
     let shown = crate::bidi::paint_name(
         &painter,
