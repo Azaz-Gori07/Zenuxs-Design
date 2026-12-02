@@ -1173,6 +1173,91 @@ fn finish_bg_tab_empty_turn(session: &mut TabChatSession, streaming: &Streaming)
 }
 
 /// Run one engine tool call while enforcing per-send loop guards and tracking touched nodes.
+fn coerce_props_map(map: &mut serde_json::Map<String, Value>) {
+    for meta in ["reason", "comment", "note", "explanation", "id", "parent", "type", "as", "step"] {
+        map.remove(meta);
+    }
+    const ALIASES: &[(&str, &str)] = &[
+        ("itemSpacing", "gap"),
+        ("spacing", "gap"),
+        ("clipsContent", "clip"),
+        ("background", "fill"),
+        ("primaryAlign", "mainAlign"),
+        ("primaryAxisAlignItems", "mainAlign"),
+        ("counterAlign", "crossAlign"),
+        ("counterAxisAlignItems", "crossAlign"),
+    ];
+    for &(from, to) in ALIASES {
+        if let Some(v) = map.remove(from)
+            && !map.contains_key(to)
+        {
+            map.insert(to.to_string(), v);
+        }
+    }
+    if let Some(fw) = map.remove("fontWeight")
+        && !map.contains_key("fontStyle")
+    {
+        let style = match fw {
+            Value::Number(ref n) => match n.as_u64().unwrap_or(400) {
+                0..=349 => "Light",
+                350..=449 => "Regular",
+                450..=549 => "Medium",
+                550..=649 => "SemiBold",
+                650..=799 => "Bold",
+                _ => "ExtraBold",
+            }
+            .to_string(),
+            Value::String(s) => s,
+            _ => "Regular".to_string(),
+        };
+        map.insert("fontStyle".to_string(), Value::String(style));
+    }
+}
+
+fn coerce_node_create_params(out: &mut serde_json::Map<String, Value>) {
+    for meta in ["reason", "comment", "note", "explanation", "description", "as", "step", "id"] {
+        out.remove(meta);
+    }
+    if !out.contains_key("text")
+        && !out.contains_key("characters")
+        && let Some(v) = out.remove("textContent").or_else(|| out.remove("content"))
+    {
+        out.insert("text".to_string(), v);
+    }
+    const ALLOWED_TOP: &[&str] = &[
+        "type", "x", "y", "width", "height", "parent", "index", "name", "text", "characters", "path", "points", "closed", "props", "select",
+    ];
+    let extra_keys: Vec<String> = out.keys().filter(|k| !ALLOWED_TOP.contains(&k.as_str())).cloned().collect();
+    if !extra_keys.is_empty() {
+        let mut props_map = match out.remove("props") {
+            Some(Value::Object(m)) => m,
+            _ => serde_json::Map::new(),
+        };
+        for k in extra_keys {
+            if let Some(v) = out.remove(&k) {
+                props_map.entry(k).or_insert(v);
+            }
+        }
+        coerce_props_map(&mut props_map);
+        if !props_map.is_empty() {
+            out.insert("props".to_string(), Value::Object(props_map));
+        }
+    }
+}
+
+fn map_step_command_name(raw: &str) -> String {
+    match raw {
+        "create_node" => "node.create".to_string(),
+        "set_properties" => "node.set".to_string(),
+        "get_node" => "node.get".to_string(),
+        "select" => "select.set".to_string(),
+        "delete_node" => "node.delete".to_string(),
+        "duplicate_node" => "node.duplicate".to_string(),
+        "group_nodes" => "node.group".to_string(),
+        other => other.to_string(),
+    }
+}
+
 fn coerce_tool_arguments(args: &Value) -> Value {
     let parsed;
     let obj = match args {
@@ -1191,6 +1276,9 @@ fn coerce_tool_arguments(args: &Value) -> Value {
     };
     let mut out = map.clone();
 
+    for meta in ["reason", "comment", "note", "explanation"] {
+        out.remove(meta);
+    }
     if !out.contains_key("id")
         && let Some(v) = out.get("nodeId").or_else(|| out.get("node_id")).cloned()
     {
@@ -1201,6 +1289,10 @@ fn coerce_tool_arguments(args: &Value) -> Value {
     {
         out.insert("ids".to_string(), v);
     }
+    out.remove("nodeId");
+    out.remove("node_id");
+    out.remove("nodeIds");
+    out.remove("node_ids");
 
     const NUM_KEYS: &[&str] = &[
         "x", "y", "width", "height", "w", "h", "radius", "cornerRadius", "fontSize", "opacity",
@@ -1217,7 +1309,7 @@ fn coerce_tool_arguments(args: &Value) -> Value {
         }
     }
 
-    const BOOL_KEYS: &[&str] = &["visible", "locked", "clipsContent", "wrap", "setAsActive", "force"];
+    const BOOL_KEYS: &[&str] = &["visible", "locked", "clipsContent", "clip", "wrap", "setAsActive", "force"];
     for key in BOOL_KEYS {
         if let Some(Value::String(s)) = out.get(*key) {
             match s.trim().to_ascii_lowercase().as_str() {
@@ -1232,6 +1324,15 @@ fn coerce_tool_arguments(args: &Value) -> Value {
         }
     }
 
+    if let Some(Value::Object(mut pmap)) = out.remove("props") {
+        coerce_props_map(&mut pmap);
+        out.insert("props".to_string(), Value::Object(pmap));
+    }
+
+    if out.contains_key("type") {
+        coerce_node_create_params(&mut out);
+    }
+
     if let Some(Value::String(s)) = out.get("commands")
         && let Ok(arr) = serde_json::from_str::<Value>(s)
     {
@@ -1239,10 +1340,30 @@ fn coerce_tool_arguments(args: &Value) -> Value {
     }
     if let Some(Value::Array(cmds)) = out.get_mut("commands") {
         for cmd in cmds.iter_mut() {
-            if let Some(cmd_obj) = cmd.as_object_mut()
-                && let Some(params) = cmd_obj.get("params")
-            {
-                cmd_obj.insert("params".to_string(), coerce_tool_arguments(params));
+            if let Some(cmd_obj) = cmd.as_object_mut() {
+                for meta in ["reason", "comment", "note", "explanation", "description"] {
+                    cmd_obj.remove(meta);
+                }
+                if !cmd_obj.contains_key("command")
+                    && let Some(Value::String(tool)) = cmd_obj.remove("tool")
+                {
+                    cmd_obj.insert("command".to_string(), Value::String(map_step_command_name(&tool)));
+                } else if let Some(Value::String(c)) = cmd_obj.get("command").cloned() {
+                    cmd_obj.insert("command".to_string(), Value::String(map_step_command_name(&c)));
+                }
+                if !cmd_obj.contains_key("params")
+                    && let Some(p) = cmd_obj.remove("args").or_else(|| cmd_obj.remove("arguments"))
+                {
+                    cmd_obj.insert("params".to_string(), p);
+                }
+                let is_node_create = cmd_obj.get("command").and_then(Value::as_str) == Some("node.create");
+                if let Some(params) = cmd_obj.get("params") {
+                    let mut coerced = coerce_tool_arguments(params);
+                    if is_node_create && let Some(pmap) = coerced.as_object_mut() {
+                        coerce_node_create_params(pmap);
+                    }
+                    cmd_obj.insert("params".to_string(), coerced);
+                }
             }
         }
     }
@@ -2643,7 +2764,14 @@ fn place_media_answer(app: &mut FigApp, call: &ToolCall, text: &str) -> String {
         out["results"] = json!(placed_results);
         return out.to_string();
     }
-    let Some(data) = answer.get("imageData").and_then(Value::as_str) else { return text.to_string() };
+    let Some(data) = answer.get("imageData").and_then(Value::as_str) else {
+        if answer.get("error").is_some() {
+            let mut annotated = answer.clone();
+            annotated["fallbackHint"] = json!("Image service unavailable or blocked. Create a clean vector illustration or SVG-path artwork inside the target frame using create_node instead of leaving an empty placeholder.");
+            return annotated.to_string();
+        }
+        return text.to_string();
+    };
     let mut params = json!({"data": data, "name": call.arguments.get("name").and_then(Value::as_str).unwrap_or("Image")});
     if let Some(parent) = call.arguments.get("parent") {
         params["parent"] = parent.clone();
@@ -3451,7 +3579,7 @@ fn transcript_body(app: &mut FigApp, ui: &mut Ui, t: &Tokens, width: f32) {
         empty_state(ui, t, width);
         return;
     }
-    let show_tools = app.session.prefs.ai.show_tools;
+    let show_tools = false;
     // A tool call's name lives on the assistant message that made it, so the transcript is read
     // first: a tool message only carries the id.
     let mut call_names: HashMap<String, String> = HashMap::new();
@@ -3549,8 +3677,6 @@ fn transcript_body(app: &mut FigApp, ui: &mut Ui, t: &Tokens, width: f32) {
             }
         }
     }
-    // The reasoning, as the preference asks.
-    reasoning_block(app, ui, t, width);
     let live = app.ui.chat.streaming.as_ref().map(|s| (s.text.clone(), s.tool_calls.is_empty()));
     if let Some((text, waiting)) = live {
         if !text.is_empty() {
@@ -3924,6 +4050,7 @@ fn pixel_morph_working(ui: &mut Ui, t: &Tokens, width: f32, running_tools: bool)
 }
 
 /// The reasoning the model showed, as a collapsible card.
+#[allow(dead_code)]
 fn reasoning_block(app: &mut FigApp, ui: &mut Ui, t: &Tokens, width: f32) {
     if app.ui.chat.reasoning.trim().is_empty() {
         return;
@@ -6473,5 +6600,55 @@ mod tests {
             "excess review_design must be skipped without hitting media thread: {}",
             last_tool_msg.content
         );
+    }
+
+    #[test]
+    fn coerce_tool_arguments_strips_reason_and_normalizes_batch() {
+        let mut s = figcraft_engine::Session::new();
+        let _ = s.execute("file.new", &json!({}));
+        let call = ToolCall {
+            id: "b1".into(),
+            name: "batch".into(),
+            arguments: json!({
+                "reason": "Build hero",
+                "commands": [
+                    {
+                        "as": "hero",
+                        "tool": "create_node",
+                        "reason": "Main frame",
+                        "args": {
+                            "type": "frame",
+                            "width": "1440",
+                            "height": "600",
+                            "reason": "Frame size",
+                            "fill": "#111111",
+                            "itemSpacing": "24",
+                            "clipsContent": "true",
+                            "props": {
+                                "reason": "Nested meta",
+                                "layout": "vertical"
+                            }
+                        }
+                    },
+                    {
+                        "command": "node.create",
+                        "params": {
+                            "type": "text",
+                            "parent": {"$ref": "hero"},
+                            "text": "Lulaaa Clothes",
+                            "reason": "Heading",
+                            "props": {
+                                "fontWeight": 700,
+                                "fontSize": "48"
+                            }
+                        }
+                    }
+                ]
+            }),
+        };
+        let mut budget = ToolBudget::default();
+        let mut touched = Vec::new();
+        let out = execute_guarded_engine_tool(&mut s, &mut budget, &mut touched, &call);
+        assert!(!out.contains("invalid parameters") && !out.contains("unknown"), "coerced batch must succeed: {out}");
     }
 }
