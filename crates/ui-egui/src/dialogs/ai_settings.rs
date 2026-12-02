@@ -291,27 +291,31 @@ fn settings_tabs_and_body(
         ui.allocate_ui(vec2(ui.available_width(), body_h), |ui| {
             ui.horizontal_top(|ui| {
                 egui::Frame::NONE.fill(t.field).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::same(6)).show(ui, |ui| {
-                    ui.set_width(156.0);
-                    ui.set_min_height((body_h - 12.0).max(200.0));
-                    for &tab in Tab::all() {
-                        let active = editor.tab == tab;
-                        let fill = if active { t.hover } else { egui::Color32::TRANSPARENT };
-                        let text_col = if active { t.text } else { t.text_secondary };
-                        let btn = egui::Button::new(egui::RichText::new(tr(tab.label())).size(12.0).color(text_col))
-                            .fill(fill)
-                            .corner_radius(CornerRadius::same(6))
-                            .min_size(vec2(144.0, 28.0));
-                        if ui.add(btn).clicked() {
-                            editor.set_tab(tab);
+                    ui.vertical(|ui| {
+                        ui.set_width(156.0);
+                        ui.set_min_height((body_h - 12.0).max(200.0));
+                        for &tab in Tab::all() {
+                            let active = editor.tab == tab;
+                            let fill = if active { t.hover } else { egui::Color32::TRANSPARENT };
+                            let text_col = if active { t.text } else { t.text_secondary };
+                            let btn = egui::Button::new(egui::RichText::new(tr(tab.label())).size(12.0).color(text_col))
+                                .fill(fill)
+                                .corner_radius(CornerRadius::same(6))
+                                .min_size(vec2(144.0, 28.0));
+                            if ui.add(btn).clicked() {
+                                editor.set_tab(tab);
+                            }
                         }
-                    }
+                    });
                 });
                 ui.add_space(10.0);
                 let content_w = ui.available_width().max(320.0);
                 ui.allocate_ui(vec2(content_w, body_h), |ui| {
                     egui::ScrollArea::vertical().id_salt("ai_settings_content_scroll").auto_shrink([false, false]).show(ui, |ui| {
-                        ui.set_width((content_w - 14.0).max(300.0));
-                        draw_settings_tab(app, ui, editor, ran, t);
+                        ui.vertical(|ui| {
+                            ui.set_width((content_w - 14.0).max(300.0));
+                            draw_settings_tab(app, ui, editor, ran, t);
+                        });
                     });
                 });
             });
