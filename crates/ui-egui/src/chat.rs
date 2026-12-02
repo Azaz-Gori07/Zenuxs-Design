@@ -1301,11 +1301,29 @@ fn coerce_tool_arguments(args: &Value) -> Value {
         "lineHeight", "rotation",
     ];
     for key in NUM_KEYS {
-        if let Some(Value::String(s)) = out.get(*key)
-            && let Ok(n) = s.trim().parse::<f64>()
-            && let Some(num) = serde_json::Number::from_f64(n)
-        {
-            out.insert((*key).to_string(), Value::Number(num));
+        if let Some(Value::String(s)) = out.get(*key) {
+            let trimmed = s.trim();
+            if let Ok(u) = trimmed.parse::<u64>() {
+                out.insert((*key).to_string(), Value::Number(u.into()));
+            } else if let Ok(i) = trimmed.parse::<i64>() {
+                out.insert((*key).to_string(), Value::Number(i.into()));
+            } else if let Ok(n) = trimmed.parse::<f64>()
+                && let Some(num) = serde_json::Number::from_f64(n)
+            {
+                out.insert((*key).to_string(), Value::Number(num));
+            }
+        }
+    }
+    if let Some(Value::Array(arr)) = out.get_mut("ids") {
+        for item in arr.iter_mut() {
+            if let Value::String(s) = item {
+                let trimmed = s.trim();
+                if let Ok(u) = trimmed.parse::<u64>() {
+                    *item = Value::Number(u.into());
+                } else if let Ok(i) = trimmed.parse::<i64>() {
+                    *item = Value::Number(i.into());
+                }
+            }
         }
     }
 
@@ -2152,7 +2170,7 @@ fn is_throttled(outcome: &figcraft_ai::AssetSearchOutcome) -> bool {
 /// How long to let a library's burst limit refill. Openverse's anonymous window is a minute wide
 /// with twenty requests in it, so three seconds between requests is what keeps a screen's seven
 /// slots inside the limit.
-const LIBRARY_PAUSE_MS: u32 = 3000;
+const LIBRARY_PAUSE_MS: u32 = 400;
 
 /// Inspect library candidates, fetching each one only when its turn comes.
 ///
@@ -2363,13 +2381,20 @@ async fn source_image(factory: &dyn figcraft_ai::MediaFactory, keys: &MediaKeys,
     let mut library_calls = 0usize;
     let mut session = factory.make(keys.0.clone(), keys.1.clone(), keys.2.clone(), keys.3.clone());
 
+    let per_slot_budget = if requests.len() >= 4 {
+        2
+    } else if requests.len() > 1 {
+        3
+    } else {
+        figcraft_ai::MAX_VISION_CALLS
+    };
     for request in requests {
         let route = figcraft_ai::vision::route(&request.intent);
         let orientation =
             figcraft_ai::media::Orientation::from_id(if request.intent.orientation.is_empty() { "landscape" } else { &request.intent.orientation });
         let mut rejected: Vec<(String, String)> = Vec::new();
         let mut vision_error: Option<String> = None;
-        let mut budget = figcraft_ai::MAX_VISION_CALLS;
+        let mut budget = per_slot_budget;
         let mut approved: Option<(Placed, String)> = None;
         // The best picture the verifier rejected but found recognisably right: what fills the slot
         // when nothing passes outright.
@@ -2765,7 +2790,7 @@ fn place_media_answer(app: &mut FigApp, call: &ToolCall, text: &str) -> String {
         return out.to_string();
     }
     let Some(data) = answer.get("imageData").and_then(Value::as_str) else {
-        if answer.get("error").is_some() {
+        if figcraft_engine::chat_tools::is_media_tool(&call.name) && answer.get("error").is_some() {
             let mut annotated = answer.clone();
             annotated["fallbackHint"] = json!("Image service unavailable or blocked. Create a clean vector illustration or SVG-path artwork inside the target frame using create_node instead of leaving an empty placeholder.");
             return annotated.to_string();
@@ -6650,5 +6675,8 @@ mod tests {
         let mut touched = Vec::new();
         let out = execute_guarded_engine_tool(&mut s, &mut budget, &mut touched, &call);
         assert!(!out.contains("invalid parameters") && !out.contains("unknown"), "coerced batch must succeed: {out}");
+        let get_call = ToolCall { id: "g1".into(), name: "get_node".into(), arguments: json!({"id": "2", "depth": "2"}) };
+        let got = execute_guarded_engine_tool(&mut s, &mut budget, &mut touched, &get_call);
+        assert!(!got.contains("invalid parameters") && !got.contains("error"), "string id must coerce to integer node id: {got}");
     }
 }
