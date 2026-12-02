@@ -2381,14 +2381,26 @@ async fn source_image(factory: &dyn figcraft_ai::MediaFactory, keys: &MediaKeys,
     let mut library_calls = 0usize;
     let mut session = factory.make(keys.0.clone(), keys.1.clone(), keys.2.clone(), keys.3.clone());
 
+    #[cfg(not(target_arch = "wasm32"))]
+    let started_at = std::time::Instant::now();
     let per_slot_budget = if requests.len() >= 4 {
-        2
+        1
     } else if requests.len() > 1 {
-        3
+        2
     } else {
         figcraft_ai::MAX_VISION_CALLS
     };
     for request in requests {
+        #[cfg(not(target_arch = "wasm32"))]
+        if started_at.elapsed() >= std::time::Duration::from_secs(25) {
+            results.push(json!({
+                "id": request.id,
+                "state": "no-verified-match",
+                "reason": "image sourcing time budget exceeded",
+                "fallbackHint": "Image service unavailable or timed out. Create a clean vector illustration or SVG-path artwork inside the target frame using create_node instead of leaving an empty placeholder.",
+            }));
+            continue;
+        }
         let route = figcraft_ai::vision::route(&request.intent);
         let orientation =
             figcraft_ai::media::Orientation::from_id(if request.intent.orientation.is_empty() { "landscape" } else { &request.intent.orientation });
@@ -2481,6 +2493,7 @@ async fn source_image(factory: &dyn figcraft_ai::MediaFactory, keys: &MediaKeys,
             },
             "reason": vision_error.or_else(|| Some("no candidate passed verification".into())),
             "rejected": rejected,
+            "fallbackHint": "Image service unavailable or timed out. Create a clean vector illustration or SVG-path artwork inside the target frame using create_node instead of leaving an empty placeholder.",
         }));
     }
 
