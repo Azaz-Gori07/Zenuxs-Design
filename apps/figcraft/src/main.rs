@@ -105,6 +105,14 @@ impl eframe::App for App {
         // logic-only tick leaves `ctx.input(i.time)` stale.
         if let Some(wait) = with_app(|fig| {
             let now = fig.now_secs();
+            let tab_sig = (fig.session.docs.len(), fig.session.active);
+            static LAST_TABS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
+            let packed = ((tab_sig.0 as u64) << 32) | (tab_sig.1 as u64 & 0xffff_ffff);
+            if LAST_TABS.swap(packed, std::sync::atomic::Ordering::Relaxed) != packed
+                && let Some(dir) = services::config_dir()
+            {
+                services::save_session_state(&dir, &fig.session);
+            }
             recovery::lock(&self.recovery).as_mut().and_then(|r| r.tick(&fig.session, now))
         })
         .flatten()

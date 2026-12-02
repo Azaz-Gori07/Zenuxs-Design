@@ -159,7 +159,7 @@ impl Default for Panel {
             failure: None,
             reasoning: String::new(),
             show_reasoning: false,
-            show_tools: true,
+            show_tools: false,
             mcp_tools: Vec::new(),
             history_search: String::new(),
             history_open: false,
@@ -433,6 +433,7 @@ pub struct SlashCommandItem {
 pub const SLASH_COMMANDS: &[SlashCommandItem] = &[
     SlashCommandItem { name: "apple-design", desc: "Apple HIG, Liquid Glass, iOS & macOS craft" },
     SlashCommandItem { name: "impeccable", desc: "Production-grade UI craft, typography & polish" },
+    SlashCommandItem { name: "prototype", desc: "Complete multi-page & interactive prototype flows" },
     SlashCommandItem { name: "market", desc: "100% Free prebuilt Shadcn ecosystem components" },
     SlashCommandItem { name: "animate", desc: "Motion, physics springs & purposeful transitions" },
     SlashCommandItem { name: "mobile-native", desc: "Mobile web & native feel, touch targets, swipe" },
@@ -1172,6 +1173,83 @@ fn finish_bg_tab_empty_turn(session: &mut TabChatSession, streaming: &Streaming)
 }
 
 /// Run one engine tool call while enforcing per-send loop guards and tracking touched nodes.
+fn coerce_tool_arguments(args: &Value) -> Value {
+    let parsed;
+    let obj = match args {
+        Value::String(s) => {
+            if let Ok(v) = serde_json::from_str::<Value>(s) {
+                parsed = v;
+                &parsed
+            } else {
+                return args.clone();
+            }
+        }
+        _ => args,
+    };
+    let Some(map) = obj.as_object() else {
+        return obj.clone();
+    };
+    let mut out = map.clone();
+
+    if !out.contains_key("id")
+        && let Some(v) = out.get("nodeId").or_else(|| out.get("node_id")).cloned()
+    {
+        out.insert("id".to_string(), v);
+    }
+    if !out.contains_key("ids")
+        && let Some(v) = out.get("nodeIds").or_else(|| out.get("node_ids")).cloned()
+    {
+        out.insert("ids".to_string(), v);
+    }
+
+    const NUM_KEYS: &[&str] = &[
+        "x", "y", "width", "height", "w", "h", "radius", "cornerRadius", "fontSize", "opacity",
+        "gap", "padding", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft",
+        "strokeWeight", "id", "parent", "index", "depth", "scale", "fontWeight", "letterSpacing",
+        "lineHeight", "rotation",
+    ];
+    for key in NUM_KEYS {
+        if let Some(Value::String(s)) = out.get(*key)
+            && let Ok(n) = s.trim().parse::<f64>()
+            && let Some(num) = serde_json::Number::from_f64(n)
+        {
+            out.insert((*key).to_string(), Value::Number(num));
+        }
+    }
+
+    const BOOL_KEYS: &[&str] = &["visible", "locked", "clipsContent", "wrap", "setAsActive", "force"];
+    for key in BOOL_KEYS {
+        if let Some(Value::String(s)) = out.get(*key) {
+            match s.trim().to_ascii_lowercase().as_str() {
+                "true" => {
+                    out.insert((*key).to_string(), Value::Bool(true));
+                }
+                "false" => {
+                    out.insert((*key).to_string(), Value::Bool(false));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    if let Some(Value::String(s)) = out.get("commands")
+        && let Ok(arr) = serde_json::from_str::<Value>(s)
+    {
+        out.insert("commands".to_string(), arr);
+    }
+    if let Some(Value::Array(cmds)) = out.get_mut("commands") {
+        for cmd in cmds.iter_mut() {
+            if let Some(cmd_obj) = cmd.as_object_mut()
+                && let Some(params) = cmd_obj.get("params")
+            {
+                cmd_obj.insert("params".to_string(), coerce_tool_arguments(params));
+            }
+        }
+    }
+
+    Value::Object(out)
+}
+
 fn execute_guarded_engine_tool(
     engine: &mut figcraft_engine::Session,
     budget: &mut ToolBudget,
@@ -1198,10 +1276,11 @@ fn execute_guarded_engine_tool(
         }
     }
 
+    let coerced_args = coerce_tool_arguments(&call.arguments);
     let answer = match figcraft_engine::chat_tools::table().iter().find(|t| t.name == call.name) {
-        Some(t) => t.run(engine, &call.arguments),
+        Some(t) => t.run(engine, &coerced_args),
         // A tool the model invented is an error it reads, naming the one that does the job.
-        None => figcraft_engine::chat_tools::run_fallback(engine, &call.name, &call.arguments),
+        None => figcraft_engine::chat_tools::run_fallback(engine, &call.name, &coerced_args),
     };
 
     if let Ok(ref val) = answer
@@ -3476,9 +3555,8 @@ fn transcript_body(app: &mut FigApp, ui: &mut Ui, t: &Tokens, width: f32) {
     if let Some((text, waiting)) = live {
         if !text.is_empty() {
             answer(ui, t, &text, width);
-        } else if waiting {
-            magic_building(ui, t, width);
         }
+        pixel_morph_working(ui, t, width, !waiting);
     }
     if app.ui.chat.resumable {
         continue_button(app, ui, t, width);
@@ -3800,32 +3878,49 @@ fn tool_row(ui: &mut Ui, t: &Tokens, name: &str, arguments: &Value, answered: bo
     ui.add_space(2.0);
 }
 
-/// Where the conversation is in the model's turn: the card shown while it reads the last results
-/// and writes the next step.
-fn magic_building(ui: &mut Ui, t: &Tokens, width: f32) {
+/// Compact pixel-morphing working indicator shown while the AI is thinking or building.
+fn pixel_morph_working(ui: &mut Ui, t: &Tokens, width: f32, running_tools: bool) {
     let w = (width - 20.0).max(60.0);
     let time = ui.input(|i| i.time) as f32;
-    egui::Frame::NONE.fill(t.chat_tool).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::symmetric(10, 8)).show(ui, |ui| {
-        ui.set_max_width(w);
-        let head = ui.cursor().min;
-        let (row, _) = ui.allocate_exact_size(vec2(w - 20.0, 16.0), Sense::hover());
-        icons::paint(ui.painter(), Rect::from_min_size(row.min, Vec2::splat(14.0)), Icon::Sparkle, t.accent_text);
-        ui.painter().text(pos2(row.min.x + 20.0, row.center().y), Align2::LEFT_CENTER, tr("Building…"), semibold(11.5), t.text);
-        ui.painter().text(pos2(row.min.x + 76.0, row.center().y), Align2::LEFT_CENTER, tr("reading the results"), regular(10.5), t.text_secondary);
-        // Bars that sweep while the model writes the next step.
-        for (i, frac) in [0.62_f32, 0.44, 0.75].into_iter().enumerate() {
-            let y = head.y + 22.0 + i as f32 * 7.0;
-            let shade = 0.10 + 0.10 * (time * 3.0 - i as f32 * 0.6).sin().abs();
-            ui.painter().rect_filled(
-                Rect::from_min_size(pos2(head.x, y), vec2((w - 20.0) * frac, 4.0)),
-                CornerRadius::same(2),
-                t.text_secondary.gamma_multiply(shade),
-            );
+    let (row, _) = ui.allocate_exact_size(vec2(w, 24.0), Sense::hover());
+
+    // 5x5 pixel-morphing icon (16x16 area) cycling through 4 shapes:
+    // 0: Diamond, 1: Frame, 2: Plus/Spark, 3: Grid
+    const SHAPES: [[u8; 25]; 4] = [
+        [0,0,1,0,0, 0,1,1,1,0, 1,1,1,1,1, 0,1,1,1,0, 0,0,1,0,0],
+        [1,1,1,1,1, 1,0,0,0,1, 1,0,1,0,1, 1,0,0,0,1, 1,1,1,1,1],
+        [0,0,1,0,0, 0,0,1,0,0, 1,1,1,1,1, 0,0,1,0,0, 0,0,1,0,0],
+        [1,0,1,0,1, 0,1,0,1,0, 1,0,1,0,1, 0,1,0,1,0, 1,0,1,0,1],
+    ];
+    let cycle = (time * 1.4) % 4.0;
+    let idx_a = (cycle.floor() as usize) % 4;
+    let idx_b = (idx_a + 1) % 4;
+    let frac = cycle.fract();
+    let smooth = frac * frac * (3.0 - 2.0 * frac);
+
+    let origin = pos2(row.min.x + 2.0, row.center().y - 7.5);
+    let step = 3.2;
+    for r in 0..5 {
+        for c in 0..5 {
+            let i = r * 5 + c;
+            let a = SHAPES[idx_a][i] as f32;
+            let b = SHAPES[idx_b][i] as f32;
+            let alpha = a + (b - a) * smooth;
+            if alpha > 0.05 {
+                let sz = 1.2 + 1.3 * alpha;
+                let center = pos2(origin.x + c as f32 * step + 1.5, origin.y + r as f32 * step + 1.5);
+                ui.painter().rect_filled(
+                    Rect::from_center_size(center, Vec2::splat(sz)),
+                    CornerRadius::same(1),
+                    t.accent.gamma_multiply(0.35 + 0.65 * alpha),
+                );
+            }
         }
-        ui.add_space(22.0);
-    });
-    ui.add_space(6.0);
-    ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
+    }
+
+    let label = if running_tools { tr("Building design…") } else { tr("Thinking…") };
+    ui.painter().text(pos2(row.min.x + 24.0, row.center().y), Align2::LEFT_CENTER, label, semibold(11.5), t.text_secondary);
+    ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
 }
 
 /// The reasoning the model showed, as a collapsible card.
