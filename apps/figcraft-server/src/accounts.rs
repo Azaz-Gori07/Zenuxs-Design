@@ -51,6 +51,7 @@ struct Account {
 /// The accounts and their sessions.
 pub struct Accounts {
     dir: PathBuf,
+    mongo: Option<crate::mongo::MongoStore>,
     accounts: HashMap<String, Account>,
     /// The session token (its SHA-256, hex) to who holds it and until when.
     sessions: HashMap<String, (String, Instant)>,
@@ -80,12 +81,40 @@ impl Accounts {
                 accounts.insert(email.to_lowercase(), Account { id, email, name, hash, created });
             }
         }
-        Self { dir, accounts, sessions: HashMap::new(), locked: HashMap::new(), failures: HashMap::new() }
+        Self { dir, mongo: None, accounts, sessions: HashMap::new(), locked: HashMap::new(), failures: HashMap::new() }
+    }
+
+    /// Connect the accounts store to MongoDB when `MONGO_URL` or `MONGODB_URI` is configured.
+    pub fn open_cloud(dir: &std::path::Path) -> Self {
+        let Some(uri) = std::env::var("MONGO_URL")
+            .ok()
+            .filter(|v| !v.trim().is_empty())
+            .or_else(|| std::env::var("MONGODB_URI").ok().filter(|v| !v.trim().is_empty()))
+        else {
+            return Self::open(dir);
+        };
+        match crate::mongo::MongoStore::connect(&uri) {
+            Ok(mongo) => {
+                log::info!("accounts: connected to MongoDB cloud store ({})", mongo.account_count());
+                Self {
+                    dir: dir.join("accounts"),
+                    mongo: Some(mongo),
+                    accounts: HashMap::new(),
+                    sessions: HashMap::new(),
+                    locked: HashMap::new(),
+                    failures: HashMap::new(),
+                }
+            }
+            Err(e) => {
+                log::warn!("accounts: MongoDB unavailable ({e}); using local accounts store");
+                Self::open(dir)
+            }
+        }
     }
 
     /// How many accounts are kept.
     pub fn len(&self) -> usize {
-        self.accounts.len()
+        self.mongo.as_ref().map_or_else(|| self.accounts.len(), crate::mongo::MongoStore::account_count)
     }
 
     /// Whether the server keeps no accounts.
@@ -110,6 +139,9 @@ impl Accounts {
 
     /// A new account, or why not.
     fn register(&mut self, email: &str, password: &str, name: &str) -> Result<String, String> {
+        if let Some(mongo) = &mut self.mongo {
+            return mongo.register(email, password, name);
+        }
         let email = email.trim().to_lowercase();
         let name = name.trim();
         if !email.contains('@') || email.len() > 254 || email.split('@').nth(1).is_none_or(|d| d.is_empty() || !d.contains('.')) {
@@ -138,6 +170,9 @@ impl Accounts {
 
     /// A session token for this email and password, or why not.
     fn login(&mut self, email: &str, password: &str, from: std::net::IpAddr) -> Result<(String, String), String> {
+        if let Some(mongo) = &mut self.mongo {
+            return mongo.login(email, password, from);
+        }
         if self.locked.get(&from).is_some_and(|until| *until > Instant::now()) {
             return Err("too many tries; wait a minute".into());
         }
@@ -171,6 +206,14 @@ impl Accounts {
     }
 
     /// The account a token names, if the session is alive.
+    fn account_info(&self, token: &str) -> Option<(String, String, String)> {
+        if let Some(mongo) = &self.mongo {
+            return mongo.session_user(token);
+        }
+        self.account_of(token).map(|a| (a.id.clone(), a.email.clone(), a.name.clone()))
+    }
+
+    /// The account a token names, if the session is alive.
     fn account_of(&self, token: &str) -> Option<&Account> {
         let hashed = crate::store::hash(token);
         let (user, until) = self.sessions.get(&hashed)?;
@@ -182,11 +225,17 @@ impl Accounts {
 
     /// End a session.
     fn logout(&mut self, token: &str) {
+        if let Some(mongo) = &self.mongo {
+            mongo.logout(token);
+        }
         self.sessions.remove(&crate::store::hash(token));
     }
 
     /// The documents an account keeps.
     fn list(&self, account: &str) -> Vec<Value> {
+        if let Some(mongo) = &self.mongo {
+            return mongo.list_documents(account);
+        }
         let mut out = Vec::new();
         let dir = self.dir.join(account);
         if let Ok(entries) = std::fs::read_dir(dir) {
@@ -213,6 +262,9 @@ impl Accounts {
 
     /// Keep a document for an account.
     fn put(&self, account: &str, id: &str, name: &str, bytes: &[u8]) -> Result<(), String> {
+        if let Some(mongo) = &self.mongo {
+            return mongo.put_document(account, id, name, bytes);
+        }
         if !document_id_ok(id) {
             return Err("the document's id is not one this server keeps".into());
         }
@@ -231,6 +283,9 @@ impl Accounts {
 
     /// A document's bytes.
     fn get(&self, account: &str, id: &str) -> Result<Vec<u8>, String> {
+        if let Some(mongo) = &self.mongo {
+            return mongo.get_document(account, id);
+        }
         if !document_id_ok(id) {
             return Err("the document's id is not one this server keeps".into());
         }
@@ -239,6 +294,9 @@ impl Accounts {
 
     /// Forget a document.
     fn delete(&self, account: &str, id: &str) -> Result<(), String> {
+        if let Some(mongo) = &self.mongo {
+            return mongo.delete_document(account, id);
+        }
         if !document_id_ok(id) {
             return Err("the document's id is not one this server keeps".into());
         }
@@ -273,7 +331,7 @@ fn now() -> u64 {
 
 /// Serve the accounts API on its own listener.
 pub fn serve(listener: TcpListener, dir: PathBuf) -> Result<(), String> {
-    let mut accounts = Accounts::open(&dir);
+    let mut accounts = Accounts::open_cloud(&dir);
     log::info!("accounts: {} on {}", accounts.len(), listener.local_addr().map(|a| a.to_string()).unwrap_or_default());
     for stream in listener.incoming() {
         let Ok(stream) = stream else { continue };
@@ -291,18 +349,25 @@ fn handle(mut stream: TcpStream, peer: Option<std::net::IpAddr>, accounts: &mut 
         None => return,
     };
     let (method, path, token, body) = request;
+    let cors = "Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, Authorization\r\n";
+    if method == "OPTIONS" {
+        let head = format!("HTTP/1.1 204 No Content\r\n{cors}Content-Length: 0\r\nConnection: close\r\n\r\n");
+        let _ = stream.write_all(head.as_bytes()).and_then(|_| stream.flush());
+        let _ = stream.shutdown(std::net::Shutdown::Write);
+        return;
+    }
     let answer = route(accounts, peer.unwrap_or(ANY), &method, &path, token.as_deref(), &body);
     let (status, body) = answer;
     // A document's answer is its bytes, not JSON; the status carries the length for the
     // content type, and `handle` sends them raw.
     if let Some(length) = status.strip_prefix("200 OK BYTES ") {
         let head = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {length}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
+            "HTTP/1.1 200 OK\r\n{cors}Content-Type: application/octet-stream\r\nContent-Length: {length}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
         );
         let _ = stream.write_all(head.as_bytes()).and_then(|_| stream.write_all(&body)).and_then(|_| stream.flush());
     } else {
         let head = format!(
-            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+            "HTTP/1.1 {status}\r\n{cors}Content-Type: application/json\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
             body.len()
         );
         let _ = stream.write_all(head.as_bytes()).and_then(|_| stream.write_all(&body)).and_then(|_| stream.flush());
@@ -412,8 +477,8 @@ fn route(accounts: &mut Accounts, peer: std::net::IpAddr, method: &str, path: &s
             }
             Err(e) => e,
         },
-        ("GET", "/account/session") => match token.and_then(|t| accounts.account_of(t)) {
-            Some(a) => json(json!({"email": a.email, "name": a.name, "userId": a.id})),
+        ("GET", "/account/session") => match token.and_then(|t| accounts.account_info(t)) {
+            Some((sub, email, name)) => json(json!({"email": email, "name": name, "userId": sub})),
             None => error("401", "the session has ended; sign in again".into()),
         },
         ("POST", "/account/logout") => {
@@ -422,36 +487,90 @@ fn route(accounts: &mut Accounts, peer: std::net::IpAddr, method: &str, path: &s
             }
             json(json!({"ok": true}))
         }
-        ("GET", "/cloud/list") => match token.and_then(|t| accounts.account_of(t)) {
-            Some(a) => json(json!({"documents": accounts.list(&a.id)})),
+        ("GET", "/cloud/list") => match token.and_then(|t| accounts.account_info(t)) {
+            Some((sub, _, _)) => json(json!({"documents": accounts.list(&sub)})),
             None => error("401", "the session has ended; sign in again".into()),
         },
         (m, p) if m == "GET" && p.starts_with("/cloud/get/") => {
-            let Some(account) = token.and_then(|t| accounts.account_of(t)) else {
+            let Some((sub, _, _)) = token.and_then(|t| accounts.account_info(t)) else {
                 return error("401", "the session has ended; sign in again".into());
             };
-            match accounts.get(&account.id, p.trim_start_matches("/cloud/get/")) {
+            match accounts.get(&sub, p.trim_start_matches("/cloud/get/")) {
                 Ok(bytes) => bytes_reply(&bytes),
                 Err(e) => error("404", e),
             }
         }
         (m, p) if m == "PUT" && p.starts_with("/cloud/put/") => {
-            let Some(account) = token.and_then(|t| accounts.account_of(t)) else {
+            let Some((sub, email, _)) = token.and_then(|t| accounts.account_info(t)) else {
                 return error("401", "the session has ended; sign in again".into());
             };
             let id = p.trim_start_matches("/cloud/put/").to_string();
-            match accounts.put(&account.id, &id, &account.email, body) {
+            match accounts.put(&sub, &id, &email, body) {
                 Ok(()) => json(json!({"ok": true})),
                 Err(e) => error("400", e),
             }
         }
         (m, p) if m == "DELETE" && p.starts_with("/cloud/delete/") => {
-            let Some(account) = token.and_then(|t| accounts.account_of(t)) else {
+            let Some((sub, _, _)) = token.and_then(|t| accounts.account_info(t)) else {
                 return error("401", "the session has ended; sign in again".into());
             };
-            match accounts.delete(&account.id, p.trim_start_matches("/cloud/delete/")) {
+            match accounts.delete(&sub, p.trim_start_matches("/cloud/delete/")) {
                 Ok(()) => json(json!({"ok": true})),
                 Err(e) => error("404", e),
+            }
+        }
+        ("GET", "/cloud/settings") => {
+            let Some((sub, _, _)) = token.and_then(|t| accounts.account_info(t)) else {
+                return error("401", "the session has ended; sign in again".into());
+            };
+            match accounts.mongo.as_ref().map(|m| m.get_settings(&sub)).transpose() {
+                Ok(Some(v)) => json(v),
+                Ok(None) => json(json!({"success": true, "settings": Value::Null})),
+                Err(e) => error("500", e),
+            }
+        }
+        ("PUT", "/cloud/settings") | ("POST", "/cloud/settings") => {
+            let Some((sub, _, _)) = token.and_then(|t| accounts.account_info(t)) else {
+                return error("401", "the session has ended; sign in again".into());
+            };
+            match parsed(body) {
+                Ok(v) => match accounts.mongo.as_ref().map(|m| m.put_settings(&sub, &v)).transpose() {
+                    Ok(Some(saved)) => json(saved),
+                    Ok(None) => json(json!({"success": true, "settings": v})),
+                    Err(e) => error("500", e),
+                },
+                Err(e) => e,
+            }
+        }
+        ("GET", "/cloud/chats") => {
+            let Some((sub, _, _)) = token.and_then(|t| accounts.account_info(t)) else {
+                return error("401", "the session has ended; sign in again".into());
+            };
+            let chats = accounts.mongo.as_ref().map(|m| m.list_chats(&sub)).unwrap_or_default();
+            json(json!({"success": true, "chats": chats}))
+        }
+        (m, p) if m == "GET" && p.starts_with("/cloud/chat/") => {
+            let Some((sub, _, _)) = token.and_then(|t| accounts.account_info(t)) else {
+                return error("401", "the session has ended; sign in again".into());
+            };
+            let doc_id = p.trim_start_matches("/cloud/chat/");
+            match accounts.mongo.as_ref().map(|m| m.get_chat(&sub, doc_id)).transpose() {
+                Ok(Some(v)) => json(v),
+                Ok(None) => json(json!({"success": true, "chat": Value::Null})),
+                Err(e) => error("400", e),
+            }
+        }
+        (m, p) if (m == "PUT" || m == "POST") && p.starts_with("/cloud/chat/") => {
+            let Some((sub, _, _)) = token.and_then(|t| accounts.account_info(t)) else {
+                return error("401", "the session has ended; sign in again".into());
+            };
+            let doc_id = p.trim_start_matches("/cloud/chat/");
+            match parsed(body) {
+                Ok(v) => match accounts.mongo.as_ref().map(|m| m.put_chat(&sub, doc_id, &v)).transpose() {
+                    Ok(_) => json(json!({"ok": true})),
+                    Err(e) => error("400", e),
+                },
+                Err(e) => e,
             }
         }
         _ => error("404", format!("there is nothing at {path}")),

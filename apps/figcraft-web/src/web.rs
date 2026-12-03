@@ -8,15 +8,6 @@ const CANVAS_ID: &str = "figcraft_canvas";
 const LOADING_ID: &str = "figcraft_loading";
 /// What the page shows once it stopped on an internal error (styled in `index.html`).
 const STOPPED_ID: &str = "figcraft_stopped";
-/// The local storage key your name is kept under ([`crate::kept`]).
-const NAME_KEY: &str = "figcraft.userName";
-/// The local storage key the recovery copies are kept under ([`crate::recovery`]): a JSON list of
-/// base64 `.figcraft` files.
-const RECOVERY_KEY: &str = "figcraft.recovery";
-/// The local storage key the preferences are kept under: the window's sizes, the theme, and the
-/// AI connections with their models and keys. The same `{"prefs": …}` shape the desktop keeps in
-/// its state file, so a settings export moves between the app and the page unchanged.
-const PREFS_KEY: &str = "figcraft.prefs";
 thread_local! {
     /// The files with unsaved changes as of the last frame, for the panic hook ([`crate::recovery`]).
     static UNSAVED: std::cell::RefCell<crate::recovery::Unsaved> = std::cell::RefCell::default();
@@ -35,6 +26,12 @@ pub fn start() {
             log::error!("missing <canvas id=\"{CANVAS_ID}\">");
             return;
         };
+        // Strictly wait for Landing Page authentication before starting the Editor canvas
+        // unless framed by a host (`?host=parent`) or automated control (`?control`).
+        let bypass_gate = crate::host::Bridge::connect(&canvas).is_some() || crate::query::control(&query());
+        if !bypass_gate && web_auth_state().is_none() {
+            wait_for_web_auth().await;
+        }
         // Host modes (`craft-web-host`): `?host=parent`, a same-origin page framing FigCraft, opens
         // documents in it and stores what it saves (`host`); unframed there is no parent, so that URL
         // on its own stays the normal app with downloads. `data-host="page"` on the canvas opts a
@@ -69,13 +66,29 @@ pub fn start() {
                     if let Some(server) = page_meta("figcraft-server").as_deref().and_then(crate::query::page_server) {
                         session.prefs.publish_server = server;
                     }
-                    crate::kept::restore_name(&mut session, local_storage().and_then(|s| s.get_item(NAME_KEY).ok().flatten()));
                     // Keys live in a page's memory, as the credential store says: nothing secret
-                    // is written to disk, and a reload asks for them again.
+                    // is stored in localStorage; cloud DB supplies session state and settings.
                     session.credentials = Some(Box::new(figcraft_ai::credentials::MemoryCredentialStore::new()));
-                    // The preferences, and the model the chat needs: a page starts with neither.
-                    restore_prefs(&mut session, local_storage().and_then(|s| s.get_item(PREFS_KEY).ok().flatten()));
-                    let recovered = restore_unsaved(&mut session);
+                    figcraft_engine::ai::seed_defaults(&mut session.prefs, session.credentials.as_mut());
+                    if let Some((server, token, email, name, settings_json)) = web_auth_state() {
+                        let _ = session.execute("ai.account.server", &serde_json::json!({"url": server}));
+                        let _ = session.execute(
+                            "ai.credential.set",
+                            &serde_json::json!({"integration": "cloud", "profileId": "session", "field": "token", "value": token}),
+                        );
+                        let display = if name.is_empty() { email } else { name };
+                        if !display.is_empty() {
+                            let _ = session.execute("collab.user", &serde_json::json!({"name": display}));
+                        }
+                        if !settings_json.is_empty()
+                            && let Ok(v) = serde_json::from_str::<serde_json::Value>(&settings_json)
+                            && let Some(models_val) = v.get("settings").and_then(|s| s.get("aiModelSettings"))
+                            && let Ok(models) = serde_json::from_value::<figcraft_ai::AIModelSettings>(models_val.clone())
+                        {
+                            session.prefs.ai.models = models;
+                        }
+                    }
+                    let recovered = 0usize;
                     // Live sessions: the browser joins sessions and publishes files to servers;
                     // whatever arrives on the socket wakes the page for a frame.
                     let ctx = cc.egui_ctx.clone();
@@ -143,23 +156,36 @@ fn keep_unsaved_on_panic() {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         previous(info);
-        // Callbacks that run after the page stopped can panic again: the files are kept once.
         ONCE.call_once(|| {
-            let (unsaved, files) = UNSAVED.with(|u| u.try_borrow().map(|u| (u.count(), u.files())).unwrap_or_default());
-            let kept = local_storage().map_or(0, |s| crate::recovery::store(files, |v| s.set_item(RECOVERY_KEY, v).is_ok()));
-            show_stopped(&figcraft_ui_egui::browser_stopped(unsaved, kept));
+            let (unsaved, _) = UNSAVED.with(|u| u.try_borrow().map(|u| (u.count(), u.files())).unwrap_or_default());
+            show_stopped(&figcraft_ui_egui::browser_stopped(unsaved, 0));
         });
     }));
 }
 
-/// Open the files the last page kept when it stopped; how many came back.
-fn restore_unsaved(session: &mut Session) -> usize {
-    let Some(storage) = local_storage() else { return 0 };
-    let kept = storage.get_item(RECOVERY_KEY).ok().flatten();
-    // Gone before they open: a copy that stops the page again must not come back on every reload
-    // (once a frame ran, the files it opened are followed as any unsaved file).
-    let _ = storage.remove_item(RECOVERY_KEY);
-    crate::recovery::restore(session, kept)
+fn web_auth_state() -> Option<(String, String, String, String, String)> {
+    let window = web_sys::window()?;
+    let val = js_sys::Reflect::get(&window, &wasm_bindgen::JsValue::from_str("__SYCNUI_AUTH")).ok()?;
+    if val.is_null() || val.is_undefined() {
+        return None;
+    }
+    let get_str = |k: &str| js_sys::Reflect::get(&val, &wasm_bindgen::JsValue::from_str(k)).ok().and_then(|v| v.as_string()).unwrap_or_default();
+    let token = get_str("token");
+    if token.is_empty() {
+        return None;
+    }
+    Some((get_str("server"), token, get_str("email"), get_str("name"), get_str("settingsJson")))
+}
+
+async fn wait_for_web_auth() {
+    let Some(window) = web_sys::window() else { return };
+    let promise = js_sys::Promise::new(&mut |resolve, _reject| {
+        let cb = wasm_bindgen::closure::Closure::once_into_js(move || {
+            let _ = resolve.call0(&wasm_bindgen::JsValue::NULL);
+        });
+        let _ = window.add_event_listener_with_callback("sycnui-authenticated", cb.unchecked_ref());
+    });
+    let _ = wasm_bindgen_futures::JsFuture::from(promise).await;
 }
 
 /// Say on the page that it stopped (the canvas stays as it was).
@@ -171,10 +197,7 @@ fn show_stopped(text: &str) {
     let _ = body.append_child(&el);
 }
 
-/// The page's local storage (`None` where the browser keeps none, e.g. storage turned off).
-fn local_storage() -> Option<web_sys::Storage> {
-    web_sys::window().and_then(|w| w.local_storage().ok().flatten())
-}
+/// Browser storage removed in strict cloud-only mode.
 
 /// The `content` of the page's `<meta name="…">`, if it has one.
 fn page_meta(name: &str) -> Option<String> {
@@ -325,18 +348,8 @@ impl Services for WebServices {
     fn reduce_motion(&self) -> bool {
         self.reduce_motion.as_ref().is_some_and(web_sys::MediaQueryList::matches)
     }
-    /// The preferences are kept as the desktop keeps them — the same JSON the state file holds —
-    /// so the model connections, the theme and the panel sizes survive a reload.
-    fn save_prefs(&mut self, prefs: &figcraft_engine::Prefs) {
-        let Some(storage) = local_storage() else { return };
-        if let Some(Err(e)) = Some(storage.set_item(NAME_KEY, &prefs.user_name)) {
-            log::warn!("couldn't keep your name: {e:?}");
-        }
-        let state = serde_json::json!({ "prefs": prefs }).to_string();
-        if let Err(e) = storage.set_item(PREFS_KEY, &state) {
-            log::warn!("couldn't keep the preferences: {e:?}");
-        }
-    }
+    /// Cloud-only mode: preferences sync to cloud DB instead of browser localStorage.
+    fn save_prefs(&mut self, _prefs: &figcraft_engine::Prefs) {}
     /// The browser's language (`navigator.language`).
     fn system_language(&self) -> Option<String> {
         web_sys::window().and_then(|w| w.navigator().language())
@@ -369,15 +382,6 @@ impl Services for WebServices {
         let url_owned = url.to_string();
         Some(Box::pin(async move { figcraft_ai_net::fetch_text_async(&url_owned).await }))
     }
-}
-
-/// The preferences a page keeps, or the model it starts with when it has none.
-fn restore_prefs(session: &mut Session, kept: Option<String>) {
-    let saved = kept.as_deref().and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok());
-    if let Some(prefs) = saved.as_ref().and_then(|v| v.get("prefs")).and_then(|p| serde_json::from_value::<figcraft_engine::Prefs>(p.clone()).ok()) {
-        session.prefs = prefs;
-    }
-    figcraft_engine::ai::seed_defaults(&mut session.prefs, session.credentials.as_mut());
 }
 
 /// The file picked in the browser's file picker (`accept`: the extensions it offers), with its

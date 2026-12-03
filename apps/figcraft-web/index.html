@@ -3,28 +3,204 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no, viewport-fit=cover">
-  <title>sycnUI</title>
+  <title>sycnUI — Cloud Design Studio</title>
   <link rel="icon" type="image/png" href="favicon.png">
   <link data-trunk rel="copy-file" href="favicon.png" />
   <link data-trunk rel="copy-file" href="sycnui-logo.png" />
   <link data-trunk rel="rust" data-bin="figcraft-web" data-cargo-profile="web-release" data-wasm-opt="z" data-wasm-opt-params="--enable-bulk-memory --enable-bulk-memory-opt --enable-nontrapping-float-to-int --enable-sign-ext --enable-reference-types --enable-multivalue --enable-simd" data-weak-refs />
   <style>
-    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; overscroll-behavior: none; background: #f5f5f5; }
-    #figcraft_canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
-    #figcraft_loading { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
-      color: #6b6b6b; font: 14px system-ui, sans-serif; pointer-events: none; }
-    /* Shown once the page stopped on an internal error (web.rs: show_stopped). */
-    #figcraft_stopped { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; box-sizing: border-box;
-      padding: 16px; text-align: center; color: #1e1e1e; background: rgba(245, 245, 245, 0.92); font: 14px/1.5 system-ui, sans-serif; }
-    @media (prefers-color-scheme: dark) {
-      html, body { background: #2c2c2c; }
-      #figcraft_loading { color: #b8b8b8; }
-      #figcraft_stopped { color: #f0f0f0; background: rgba(44, 44, 44, 0.92); }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; overscroll-behavior: none; background: #090c14; color: #f1f5f9; font-family: Inter, system-ui, -apple-system, sans-serif; }
+    #figcraft_canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: none; touch-action: none; }
+    #figcraft_loading { position: fixed; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; color: #94a3b8; font-size: 14px; background: #090c14; z-index: 30; }
+    #figcraft_stopped { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; padding: 16px; text-align: center; color: #f8fafc; background: rgba(9, 12, 20, 0.94); font-size: 14px; z-index: 40; }
+
+    #sycnui_landing {
+      position: fixed; inset: 0; overflow-y: auto; z-index: 20;
+      background:
+        radial-gradient(900px 520px at 15% 15%, rgba(56, 189, 248, 0.14), transparent 60%),
+        radial-gradient(760px 520px at 85% 80%, rgba(99, 102, 241, 0.14), transparent 60%),
+        #090c14;
+      display: flex; flex-direction: column; justify-content: space-between;
     }
+    .nav { max-width: 1120px; width: 100%; margin: 0 auto; padding: 24px 28px; display: flex; align-items: center; justify-content: space-between; }
+    .brand { display: flex; align-items: center; gap: 12px; font-weight: 700; font-size: 18px; letter-spacing: -0.02em; }
+    .brand img { width: 32px; height: 32px; border-radius: 8px; }
+    .badge { font-size: 12px; color: #7dd3fc; background: rgba(56, 189, 248, 0.1); border: 1px solid rgba(56, 189, 248, 0.25); padding: 5px 12px; border-radius: 999px; }
+
+    .hero { max-width: 1120px; width: 100%; margin: auto; padding: 24px 28px 48px; display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 48px; align-items: center; }
+    @media (max-width: 880px) { .hero { grid-template-columns: 1fr; gap: 32px; } }
+    .hero h1 { margin: 0 0 16px; font-size: clamp(32px, 4.4vw, 52px); line-height: 1.08; letter-spacing: -0.03em; font-weight: 750; }
+    .hero p.lead { margin: 0 0 28px; color: #94a3b8; font-size: 16px; line-height: 1.6; max-width: 520px; }
+    .features { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; max-width: 520px; }
+    .feat { background: rgba(15, 23, 42, 0.65); border: 1px solid rgba(148, 163, 184, 0.14); border-radius: 12px; padding: 14px 16px; }
+    .feat strong { display: block; font-size: 13px; margin-bottom: 4px; color: #e2e8f0; }
+    .feat span { font-size: 12px; color: #94a3b8; line-height: 1.4; }
+
+    .auth-card {
+      background: rgba(15, 23, 42, 0.88);
+      border: 1px solid rgba(148, 163, 184, 0.18);
+      border-radius: 16px; padding: 28px; backdrop-filter: blur(16px);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+    }
+    .tabs { display: flex; gap: 8px; margin-bottom: 18px; }
+    .tab-btn { flex: 1; padding: 9px; border-radius: 8px; border: 1px solid transparent; background: transparent; color: #94a3b8; font-size: 13px; font-weight: 600; cursor: pointer; }
+    .tab-btn.active { background: rgba(56, 189, 248, 0.14); color: #e0f2fe; border-color: rgba(56, 189, 248, 0.35); }
+    .field { margin-bottom: 12px; }
+    .field label { display: block; font-size: 12px; color: #94a3b8; margin-bottom: 5px; }
+    .field input { width: 100%; padding: 10px 12px; border-radius: 8px; border: 1px solid rgba(148, 163, 184, 0.22); background: #0b1120; color: #f8fafc; font-size: 13px; outline: none; }
+    .field input:focus { border-color: #38bdf8; }
+    .cta { width: 100%; margin-top: 8px; padding: 11px; border: none; border-radius: 8px; background: #0ea5e9; color: #082f49; font-size: 14px; font-weight: 700; cursor: pointer; }
+    .cta:disabled { opacity: 0.55; cursor: wait; }
+    .err { color: #f87171; font-size: 12px; margin-top: 10px; min-height: 16px; }
+    .foot { max-width: 1120px; width: 100%; margin: 0 auto; padding: 18px 28px; color: #64748b; font-size: 12px; }
   </style>
 </head>
 <body>
+  <div id="sycnui_landing">
+    <header class="nav">
+      <div class="brand">
+        <img src="sycnui-logo.png" alt="sycnUI logo" />
+        <span>sycnUI</span>
+      </div>
+      <span class="badge">Cloud Workspace · MongoDB Sync</span>
+    </header>
+
+    <main class="hero">
+      <section>
+        <h1>Design, prototype, and ship with AI in one cloud canvas.</h1>
+        <p class="lead">
+          Every project tab keeps its own canvas, design tokens, and AI co-designer session synced to MongoDB—so your work follows you seamlessly across Desktop and Web.
+        </p>
+        <div class="features">
+          <div class="feat"><strong>Project-Scoped AI</strong><span>Each tab runs its own isolated AI session in the background.</span></div>
+          <div class="feat"><strong>MongoDB Cloud Sync</strong><span>Designs, models, credentials, and chats stored cleanly in the cloud.</span></div>
+          <div class="feat"><strong>Vector &amp; Auto Layout</strong><span>Crisp responsive frames with real-time layout audit checks.</span></div>
+          <div class="feat"><strong>Strict Workspace Auth</strong><span>Sign in once to unlock your private cloud projects.</span></div>
+        </div>
+      </section>
+
+      <section class="auth-card">
+        <div class="tabs">
+          <button id="tab_login" class="tab-btn active" type="button">Sign In</button>
+          <button id="tab_register" class="tab-btn" type="button">Create Account</button>
+        </div>
+        <form id="auth_form">
+          <div id="name_wrap" class="field" style="display:none;">
+            <label for="auth_name">Name</label>
+            <input id="auth_name" type="text" placeholder="Your name" />
+          </div>
+          <div class="field">
+            <label for="auth_email">Email</label>
+            <input id="auth_email" type="email" required placeholder="you@example.com" />
+          </div>
+          <div class="field">
+            <label for="auth_password">Password</label>
+            <input id="auth_password" type="password" required minlength="8" placeholder="At least 8 characters" />
+          </div>
+          <div class="field">
+            <label for="auth_server">Cloud Server</label>
+            <input id="auth_server" type="url" value="http://127.0.0.1:47901" required />
+          </div>
+          <button id="auth_submit" class="cta" type="submit">Sign In &amp; Open Editor</button>
+          <div id="auth_error" class="err"></div>
+        </form>
+      </section>
+    </main>
+
+    <footer class="foot">sycnUI Web Studio · Strict Cloud Session Mode (no localStorage fallback)</footer>
+  </div>
+
   <canvas id="figcraft_canvas"></canvas>
-  <div id="figcraft_loading">Loading sycnUI&hellip;</div>
+  <div id="figcraft_loading">Loading sycnUI Editor&hellip;</div>
+
+  <script>
+    (function () {
+      const qs = new URLSearchParams(window.location.search);
+      const landing = document.getElementById("sycnui_landing");
+      const canvas = document.getElementById("figcraft_canvas");
+      const loading = document.getElementById("figcraft_loading");
+
+      // Embedded host or automated control session bypasses marketing gate.
+      if (qs.get("host") === "parent" || qs.has("control")) {
+        landing.style.display = "none";
+        canvas.style.display = "block";
+        loading.style.display = "flex";
+        return;
+      }
+
+      let registerMode = false;
+      const tabLogin = document.getElementById("tab_login");
+      const tabReg = document.getElementById("tab_register");
+      const nameWrap = document.getElementById("name_wrap");
+      const submitBtn = document.getElementById("auth_submit");
+      const errEl = document.getElementById("auth_error");
+      const form = document.getElementById("auth_form");
+
+      function setMode(reg) {
+        registerMode = reg;
+        tabLogin.classList.toggle("active", !reg);
+        tabReg.classList.toggle("active", reg);
+        nameWrap.style.display = reg ? "block" : "none";
+        submitBtn.textContent = reg ? "Create Account & Open Editor" : "Sign In & Open Editor";
+        errEl.textContent = "";
+      }
+      tabLogin.addEventListener("click", () => setMode(false));
+      tabReg.addEventListener("click", () => setMode(true));
+
+      form.addEventListener("submit", async (ev) => {
+        ev.preventDefault();
+        errEl.textContent = "";
+        submitBtn.disabled = true;
+        const email = document.getElementById("auth_email").value.trim();
+        const password = document.getElementById("auth_password").value;
+        const name = document.getElementById("auth_name").value.trim();
+        const server = document.getElementById("auth_server").value.trim().replace(/\/+$/, "");
+
+        try {
+          if (registerMode) {
+            const regRes = await fetch(server + "/account/register", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ email, password, name })
+            });
+            const regData = await regRes.json().catch(() => ({}));
+            if (!regRes.ok) throw new Error(regData.error || "Registration failed");
+          }
+
+          const loginRes = await fetch(server + "/account/login", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ email, password })
+          });
+          const loginData = await loginRes.json().catch(() => ({}));
+          if (!loginRes.ok || !loginData.token) {
+            throw new Error(loginData.error || "Sign in failed");
+          }
+
+          const settingsRes = await fetch(server + "/cloud/settings", {
+            headers: { "Authorization": "Bearer " + loginData.token }
+          }).then(r => r.ok ? r.json() : null).catch(() => null);
+
+          window.__SYCNUI_AUTH = {
+            server,
+            token: loginData.token,
+            userId: loginData.userId || "",
+            email,
+            name,
+            settingsJson: settingsRes ? JSON.stringify(settingsRes) : ""
+          };
+          landing.style.display = "none";
+          canvas.style.display = "block";
+          loading.style.display = "flex";
+          window.dispatchEvent(new CustomEvent("sycnui-authenticated"));
+        } catch (err) {
+          errEl.textContent = err && err.message ? err.message : "Could not reach server";
+        } finally {
+          submitBtn.disabled = false;
+        }
+      });
+    })();
+  </script>
 </body>
 </html>

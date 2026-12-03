@@ -15,6 +15,7 @@ pub const UPDATE_APP: craft_update::app::App = craft_update::app::App {
 };
 
 pub mod a11y;
+pub mod auth_gate;
 pub mod bidi;
 pub mod canvas;
 pub mod chat;
@@ -488,6 +489,8 @@ pub struct UiState {
     pub chat: chat::Panel,
     /// The cloud account call on its worker thread, when one is out.
     pub account_job: Option<dialogs::ai_settings::AccountJob>,
+    /// Desktop strict authentication gate state.
+    pub auth_gate: auth_gate::AuthGate,
     /// The cloud storage call on its worker thread, when one is out.
     pub storage_job: Option<dialogs::ai_settings::StorageJob>,
     /// The cloud sync worker.
@@ -721,6 +724,7 @@ impl Default for UiState {
             ai_settings: dialogs::ai_settings::Editor::default(),
             chat: chat::Panel::default(),
             account_job: None,
+            auth_gate: auth_gate::AuthGate::default(),
             storage_job: None,
             sync_worker: cloud_sync::SyncRuntime::default(),
             menu_input: None,

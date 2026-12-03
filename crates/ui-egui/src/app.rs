@@ -258,6 +258,13 @@ impl FigApp {
         if self.ui.icon_gallery {
             icons::gallery(&ctx);
         }
+        if self.ui.auth_gate.required && !self.ui.auth_gate.authenticated {
+            crate::auth_gate::show(self, ui);
+            self.toast_ui(&ctx);
+            shortcuts::clear_field_save_marker(&ctx);
+            self.observe_ime(&ctx, false);
+            return;
+        }
         theme::set_doc_profile(&ctx, self.session.doc().map_or(figcraft_color::ColorProfile::Srgb, |d| d.color_profile));
         widgets::set_nudge(&ctx, self.session.prefs.nudge_small, self.session.prefs.nudge_big);
         self.sync_dev_mode();

@@ -264,6 +264,7 @@ fn main() -> eframe::Result {
     fig.cloud_factory = std::sync::Arc::new(figcraft_ai_net::cloud::CloudClientFactory);
     fig.storage_factory = std::sync::Arc::new(figcraft_ai_net::s3::StorageClientFactory);
     fig.set_startup_update_check(true);
+    fig.ui.auth_gate.required = std::env::var("SYCNUI_ALLOW_UNAUTH").is_err();
     fig.automation_roots = roots;
     fig.ui.home = false;
     // Files named on the command line are the user's too: their missing fonts are listed.

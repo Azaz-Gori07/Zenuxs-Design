@@ -33,6 +33,26 @@ pub trait CloudSession: Send {
     fn get(&mut self, id: &str) -> Result<Vec<u8>, TransportError>;
     /// Forget a document.
     fn delete(&mut self, id: &str) -> Result<(), TransportError>;
+    /// Fetch the authenticated user's cloud settings.
+    fn get_settings(&mut self) -> Result<serde_json::Value, TransportError> {
+        Err(TransportError::Other("cloud settings are not supported".into()))
+    }
+    /// Save the authenticated user's cloud settings.
+    fn put_settings(&mut self, _settings: &serde_json::Value) -> Result<(), TransportError> {
+        Err(TransportError::Other("cloud settings are not supported".into()))
+    }
+    /// List project-scoped AI chat summaries.
+    fn list_chats(&mut self) -> Result<Vec<serde_json::Value>, TransportError> {
+        Err(TransportError::Other("cloud chats are not supported".into()))
+    }
+    /// Fetch a project-scoped AI chat session.
+    fn get_chat(&mut self, _doc_id: &str) -> Result<serde_json::Value, TransportError> {
+        Err(TransportError::Other("cloud chats are not supported".into()))
+    }
+    /// Save a project-scoped AI chat session.
+    fn put_chat(&mut self, _doc_id: &str, _chat: &serde_json::Value) -> Result<(), TransportError> {
+        Err(TransportError::Other("cloud chats are not supported".into()))
+    }
 }
 
 /// The factory a worker thread makes its session from.

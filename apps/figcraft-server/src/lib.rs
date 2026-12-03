@@ -128,6 +128,7 @@ mod library_assets_tests;
 mod library_detach_tests;
 #[cfg(test)]
 mod library_tests;
+pub mod mongo;
 #[cfg(test)]
 mod owned_tests;
 #[cfg(test)]

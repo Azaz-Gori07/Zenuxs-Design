@@ -56,6 +56,21 @@ impl CloudSession for Cloud {
     fn delete(&mut self, id: &str) -> Result<(), TransportError> {
         Cloud::delete(self, id)
     }
+    fn get_settings(&mut self) -> Result<Value, TransportError> {
+        Cloud::get_settings(self)
+    }
+    fn put_settings(&mut self, settings: &Value) -> Result<(), TransportError> {
+        Cloud::put_settings(self, settings)
+    }
+    fn list_chats(&mut self) -> Result<Vec<Value>, TransportError> {
+        Cloud::list_chats(self)
+    }
+    fn get_chat(&mut self, doc_id: &str) -> Result<Value, TransportError> {
+        Cloud::get_chat(self, doc_id)
+    }
+    fn put_chat(&mut self, doc_id: &str, chat: &Value) -> Result<(), TransportError> {
+        Cloud::put_chat(self, doc_id, chat)
+    }
 }
 
 /// The desktop build's cloud factory.
@@ -112,6 +127,10 @@ impl Cloud {
                 ("PUT", Some(bytes), _) => auth(agent.put(url))
                     .header("content-type", "application/octet-stream")
                     .send(bytes)
+                    .map_err(|e| crate::transport_error(&e.to_string()))?,
+                ("PUT", None, Some(b)) => auth(agent.put(url))
+                    .header("content-type", "application/json")
+                    .send_json(&b)
                     .map_err(|e| crate::transport_error(&e.to_string()))?,
                 ("DELETE", _, _) => authless(agent.delete(url)).call().map_err(|e| crate::transport_error(&e.to_string()))?,
                 // The bodiless ones.
@@ -213,6 +232,40 @@ impl Cloud {
     /// Forget a document.
     pub fn delete(&self, id: &str) -> Result<(), TransportError> {
         let (status, body) = self.call_raw("DELETE", &format!("/cloud/delete/{id}"), None, None)?;
+        if status != 200 {
+            return Err(Self::error_of(status, &body));
+        }
+        Ok(())
+    }
+
+    /// Fetch user settings stored in cloud MongoDB.
+    pub fn get_settings(&self) -> Result<Value, TransportError> {
+        self.call("GET", "/cloud/settings", None, None)
+    }
+
+    /// Persist user settings to cloud MongoDB.
+    pub fn put_settings(&self, settings: &Value) -> Result<(), TransportError> {
+        let (status, body) = self.call_raw("PUT", "/cloud/settings", Some(settings.clone()), None)?;
+        if status != 200 {
+            return Err(Self::error_of(status, &body));
+        }
+        Ok(())
+    }
+
+    /// List project-scoped AI chat summaries stored in cloud MongoDB.
+    pub fn list_chats(&self) -> Result<Vec<Value>, TransportError> {
+        let answer = self.call("GET", "/cloud/chats", None, None)?;
+        Ok(answer.get("chats").and_then(Value::as_array).cloned().unwrap_or_default())
+    }
+
+    /// Fetch one project-scoped AI chat session from cloud MongoDB.
+    pub fn get_chat(&self, doc_id: &str) -> Result<Value, TransportError> {
+        self.call("GET", &format!("/cloud/chat/{doc_id}"), None, None)
+    }
+
+    /// Save one project-scoped AI chat session to cloud MongoDB.
+    pub fn put_chat(&self, doc_id: &str, chat: &Value) -> Result<(), TransportError> {
+        let (status, body) = self.call_raw("PUT", &format!("/cloud/chat/{doc_id}"), Some(chat.clone()), None)?;
         if status != 200 {
             return Err(Self::error_of(status, &body));
         }

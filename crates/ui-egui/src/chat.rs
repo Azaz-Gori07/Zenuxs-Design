@@ -1581,6 +1581,10 @@ fn drain_background_streamings(app: &mut FigApp, ctx: &Context) -> bool {
         if app.ui.chat.current_doc_uid != Some(uid) {
             app.ui.chat.unread_tabs.insert(uid);
         }
+        if let Some(session) = app.ui.chat.tab_sessions.get(&uid) {
+            let title = app.session.docs.iter().find(|d| d.uid == uid).map(|d| d.doc.name.as_str()).unwrap_or("Untitled");
+            crate::cloud_sync::push_project_chat_async(app, uid, title, &session.chat_state.messages, &session.draft);
+        }
     }
 
     for (uid, next_step) in to_continue {
@@ -1722,6 +1726,9 @@ fn finish_foreground_empty_turn(app: &mut FigApp, ctx: &Context, streaming: &Str
         let err = tr("The model returned an empty response with no text or tool calls.").to_string();
         app.ui.chat.failure = Some(format!("{err}{reason_note}"));
         let _ = app.session.chat_append(ChatMessage::assistant(format!("⚠️ **AI Stopped{reason_note}**\n\n{err}")));
+    }
+    if let Ok(ds) = app.session.ds() {
+        crate::cloud_sync::push_project_chat_async(app, ds.uid, &ds.doc.name, &app.session.chat.messages, &app.ui.chat.draft);
     }
     ctx.request_repaint();
     true

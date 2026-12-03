@@ -230,8 +230,12 @@ pub fn window(app: &mut FigApp, ctx: &egui::Context) {
 
     app.ui.ai_settings = editor;
     app.ui.ai_settings.open = open;
+    let had_changes = !ran.is_empty();
     for (id, params) in ran {
         app.run(&id, params);
+    }
+    if had_changes {
+        crate::cloud_sync::push_settings_async(app);
     }
     if !open {
         app.ui.ai_settings.open = false;
@@ -249,8 +253,12 @@ pub(crate) fn embedded_page(app: &mut FigApp, ui: &mut Ui) {
     let mut ran: Vec<(String, serde_json::Value)> = Vec::new();
     let _ = settings_tabs_and_body(app, ui, &mut editor, &mut ran, &t, false);
     app.ui.ai_settings = editor;
+    let had_changes = !ran.is_empty();
     for (id, params) in ran {
         app.run(&id, params);
+    }
+    if had_changes {
+        crate::cloud_sync::push_settings_async(app);
     }
 }
 

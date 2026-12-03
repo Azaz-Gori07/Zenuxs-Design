@@ -151,6 +151,69 @@ pub fn status_text(outbox: &SyncOutbox) -> String {
     }
 }
 
+fn cloud_server_and_token(app: &FigApp) -> Option<(String, Option<String>)> {
+    let server = app.session.prefs.ai.account_server.trim().to_string();
+    let token = app
+        .session
+        .credentials
+        .as_ref()
+        .and_then(|s| s.read(&figcraft_ai::credentials::CredentialRef::new("cloud", "session", "token")).ok().flatten());
+    if server.is_empty() || token.is_none() {
+        return None;
+    }
+    Some((server, token))
+}
+
+/// Push AI settings/models/credentials to cloud MongoDB in the background when signed in.
+pub fn push_settings_async(app: &FigApp) {
+    let Some((server, token)) = cloud_server_and_token(app) else {
+        return;
+    };
+    let models = serde_json::to_value(&app.session.prefs.ai.models).unwrap_or_default();
+    let skills = serde_json::to_value(&app.session.prefs.ai.skills).unwrap_or_default();
+    let payload = json!({
+        "aiModelSettings": models,
+        "skills": skills,
+        "prefs": {
+            "language": app.session.prefs.language,
+            "showTools": app.session.prefs.ai.show_tools,
+        }
+    });
+    let factory = app.cloud_factory.clone();
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = std::thread::Builder::new().name("figcraft-cloud-settings-push".into()).spawn(move || {
+            let mut session = factory.make(server, token);
+            let _ = session.put_settings(&payload);
+        });
+    }
+    #[cfg(target_arch = "wasm32")]
+    let _ = (server, token, payload, factory);
+}
+
+/// Push a project/tab-scoped AI chat session to cloud MongoDB in the background when signed in.
+pub fn push_project_chat_async(app: &FigApp, doc_uid: u64, title: &str, messages: &[figcraft_ai::ChatMessage], draft: &str) {
+    let Some((server, token)) = cloud_server_and_token(app) else {
+        return;
+    };
+    let payload = json!({
+        "title": title,
+        "messages": messages,
+        "draft": draft,
+    });
+    let doc_id = doc_uid.to_string();
+    let factory = app.cloud_factory.clone();
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = std::thread::Builder::new().name("figcraft-cloud-chat-push".into()).spawn(move || {
+            let mut session = factory.make(server, token);
+            let _ = session.put_chat(&doc_id, &payload);
+        });
+    }
+    #[cfg(target_arch = "wasm32")]
+    let _ = (server, token, doc_id, payload, factory);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
