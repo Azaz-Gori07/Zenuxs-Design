@@ -62,7 +62,7 @@
     async
     crossorigin="anonymous"
     data-clerk-publishable-key="pk_test_YW1hemluZy1sYWItOTE0My5jbGVyay5hY2NvdW50cy5kZXYk"
-    src="https://cdn.jsdelivr.net/npm/@clerk/clerk-js@5/dist/clerk.browser.js"
+    src="https://amazing-lab-9143.clerk.accounts.dev/npm/@clerk/clerk-js@6/dist/clerk.browser.js"
     type="text/javascript">
   </script>
 </head>
@@ -263,11 +263,17 @@
       function renderClerkWidget(clerk, signUp) {
         clerkTabIn.classList.toggle("active", !signUp);
         clerkTabUp.classList.toggle("active", signUp);
+        try { clerk.unmountSignIn(clerkMount); } catch (_) {}
+        try { clerk.unmountSignUp(clerkMount); } catch (_) {}
         clerkMount.innerHTML = "";
+        const mountOpts = {
+          fallbackRedirectUrl: window.location.href,
+          forceRedirectUrl: window.location.href
+        };
         if (signUp) {
-          clerk.mountSignUp(clerkMount);
+          clerk.mountSignUp(clerkMount, mountOpts);
         } else {
-          clerk.mountSignIn(clerkMount);
+          clerk.mountSignIn(clerkMount, mountOpts);
         }
       }
 
