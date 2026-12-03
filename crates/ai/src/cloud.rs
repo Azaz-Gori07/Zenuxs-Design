@@ -22,6 +22,10 @@ pub trait CloudSession: Send {
     fn register(&mut self, email: &str, password: &str, name: &str) -> Result<String, TransportError>;
     /// Sign in. Answers with the session token, which the caller keeps.
     fn login(&mut self, email: &str, password: &str) -> Result<String, TransportError>;
+    /// Exchange a verified Clerk session JWT for a durable cloud session `(token, user_id, email, name)`.
+    fn exchange_clerk(&mut self, _jwt: &str, _email: &str, _name: &str) -> Result<(String, String, String, String), TransportError> {
+        Err(TransportError::Other("Clerk exchange is not supported".into()))
+    }
     /// Who the session belongs to, when it is alive.
     fn session(&mut self) -> Result<(String, String), TransportError>;
     /// End the session.

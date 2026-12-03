@@ -362,6 +362,28 @@ fn draw_card_contents(app: &mut FigApp, ui: &mut Ui, t: &Tokens, w: f32) {
     if can_submit && (btn_resp.clicked() || enter_submit) {
         start_auth_job(app);
     }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        ui.add_space(10.0);
+        let (clerk_slot, _) = ui.allocate_exact_size(vec2(field_w, 32.0), Sense::hover());
+        let clerk_rect = Rect::from_center_size(clerk_slot.center(), vec2(188.0, 32.0));
+        let clerk_resp = ui.interact(clerk_rect, egui::Id::unique("auth_gate_clerk_sso"), Sense::click());
+        let clerk_bg =
+            if clerk_resp.hovered() && !app.ui.auth_gate.busy { Color32::from_rgb(214, 240, 238) } else { Color32::from_rgb(232, 246, 245) };
+        ui.painter().rect_filled(clerk_rect, CornerRadius::same(16), clerk_bg);
+        ui.painter().rect_stroke(clerk_rect, CornerRadius::same(16), Stroke::new(1.0, TEAL_ACCENT), egui::StrokeKind::Inside);
+        ui.painter().text(
+            clerk_rect.center(),
+            egui::Align2::CENTER_CENTER,
+            tr("Continue with Clerk"),
+            semibold(11.5),
+            Color32::from_rgb(17, 107, 102),
+        );
+        if !app.ui.auth_gate.busy && clerk_resp.clicked() {
+            start_clerk_sso_job(app, ui.ctx());
+        }
+    }
 }
 
 fn pill_input(ui: &mut Ui, id: egui::Id, value: &mut String, width: f32, hint: &str, password: bool) -> egui::Response {
@@ -380,6 +402,148 @@ fn pill_input(ui: &mut Ui, id: egui::Id, value: &mut String, width: f32, hint: &
         inner_resp = Some(ui.add(edit));
     });
     inner_resp.unwrap_or_else(|| ui.allocate_response(Vec2::ZERO, Sense::hover()))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn hydrate_session_payload(session: &mut dyn figcraft_ai::CloudSession, url: String, token: String, email: String, name: String) -> AuthSuccess {
+    let settings = session.get_settings().ok();
+    let documents = session.list().unwrap_or_default();
+    let mut chats = Vec::new();
+    if let Ok(summaries) = session.list_chats() {
+        for item in summaries {
+            if let Some(doc_id) = item.get("documentId").and_then(Value::as_str)
+                && let Ok(chat_val) = session.get_chat(doc_id)
+            {
+                chats.push((doc_id.to_string(), chat_val));
+            }
+        }
+    }
+    AuthSuccess { server_url: url, token, email, name, settings, documents, chats }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn start_clerk_sso_job(app: &mut FigApp, ctx: &egui::Context) {
+    let Ok(listener) = std::net::TcpListener::bind("127.0.0.1:0") else {
+        app.ui.auth_gate.error = Some("Could not bind local Clerk callback port.".into());
+        return;
+    };
+    let Ok(addr) = listener.local_addr() else {
+        app.ui.auth_gate.error = Some("Could not read local Clerk callback address.".into());
+        return;
+    };
+    let url = app.ui.auth_gate.server_url.trim().to_string();
+    let web_base = std::env::var("SYCNUI_CLERK_WEB_URL").unwrap_or_else(|_| "http://127.0.0.1:8767".to_string());
+    let callback = format!("http://127.0.0.1:{}/callback", addr.port());
+    let launch_url = format!("{}/?desktop_callback={}&server={}", web_base.trim_end_matches('/'), pct_encode(&callback), pct_encode(&url));
+
+    ctx.open_url(egui::OpenUrl::new_tab(launch_url));
+
+    let factory = app.cloud_factory.clone();
+    app.ui.auth_gate.busy = true;
+    app.ui.auth_gate.error = None;
+    let (tx, rx) = channel();
+    let thread = std::thread::Builder::new()
+        .name("figcraft-clerk-sso".into())
+        .spawn(move || {
+            let res = (|| -> Result<AuthSuccess, String> {
+                let (jwt, email, name) = wait_for_clerk_callback(listener)?;
+                let mut session = factory.make(url.clone(), None);
+                let (tok, _uid, final_email, final_name) = session.exchange_clerk(&jwt, &email, &name).map_err(|e| e.message())?;
+                Ok(hydrate_session_payload(&mut *session, url, tok, final_email, final_name))
+            })();
+            let _ = tx.send(res);
+        })
+        .ok();
+    app.ui.auth_gate.job = Some(AuthJob { rx, _thread: thread });
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn wait_for_clerk_callback(listener: std::net::TcpListener) -> Result<(String, String, String), String> {
+    use std::io::{Read as _, Write as _};
+
+    let _ = listener.set_nonblocking(true);
+    let started = std::time::Instant::now();
+    loop {
+        if started.elapsed() > std::time::Duration::from_secs(180) {
+            return Err("Clerk sign-in timed out. Try again.".into());
+        }
+        match listener.accept() {
+            Ok((mut stream, _)) => {
+                let _ = stream.set_nonblocking(false);
+                let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+                let mut buf = [0u8; 16384];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let head = String::from_utf8_lossy(buf.get(..n).unwrap_or_default());
+                let first_line = head.lines().next().unwrap_or_default();
+                let target = first_line.split_whitespace().nth(1).unwrap_or_default();
+                if let Some(query) = target.split_once('?').map(|(_, q)| q) {
+                    let mut token = String::new();
+                    let mut email = String::new();
+                    let mut name = String::new();
+                    for pair in query.split('&') {
+                        if let Some((k, v)) = pair.split_once('=') {
+                            let val = pct_decode(v);
+                            match k {
+                                "token" => token = val,
+                                "email" => email = val,
+                                "name" => name = val,
+                                _ => {}
+                            }
+                        }
+                    }
+                    let html = "<!doctype html><html><body style=\"font-family:sans-serif;text-align:center;padding:48px;background:#090c14;color:#f1f5f9;\"><h2>Signed in to sycnUI via Clerk</h2><p>You can close this tab and return to the Desktop app.</p></body></html>";
+                    let reply = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        html.len(),
+                        html
+                    );
+                    let _ = stream.write_all(reply.as_bytes());
+                    let _ = stream.flush();
+                    if !token.is_empty() {
+                        return Ok((token, email, name));
+                    }
+                }
+            }
+            Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                std::thread::sleep(std::time::Duration::from_millis(80));
+            }
+            Err(e) => return Err(format!("callback listener failed: {e}")),
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn pct_encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(char::from(b));
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn pct_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let Ok(hex_str) = std::str::from_utf8(&bytes[i + 1..i + 3])
+            && let Ok(val) = u8::from_str_radix(hex_str, 16)
+        {
+            out.push(val);
+            i += 3;
+            continue;
+        }
+        out.push(if bytes[i] == b'+' { b' ' } else { bytes[i] });
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 fn start_auth_job(app: &mut FigApp) {
@@ -404,19 +568,7 @@ fn start_auth_job(app: &mut FigApp) {
                         session.register(&email, &password, &name).map_err(|e| e.message())?;
                     }
                     let token = session.login(&email, &password).map_err(|e| e.message())?;
-                    let settings = session.get_settings().ok();
-                    let documents = session.list().unwrap_or_default();
-                    let mut chats = Vec::new();
-                    if let Ok(summaries) = session.list_chats() {
-                        for item in summaries {
-                            if let Some(doc_id) = item.get("documentId").and_then(Value::as_str)
-                                && let Ok(chat_val) = session.get_chat(doc_id)
-                            {
-                                chats.push((doc_id.to_string(), chat_val));
-                            }
-                        }
-                    }
-                    Ok(AuthSuccess { server_url: url, token, email, name, settings, documents, chats })
+                    Ok(hydrate_session_payload(&mut *session, url, token, email, name))
                 })();
                 let _ = tx.send(res);
             })

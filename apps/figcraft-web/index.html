@@ -54,7 +54,17 @@
     .cta:disabled { opacity: 0.55; cursor: wait; }
     .err { color: #f87171; font-size: 12px; margin-top: 10px; min-height: 16px; }
     .foot { max-width: 1120px; width: 100%; margin: 0 auto; padding: 18px 28px; color: #64748b; font-size: 12px; }
+    .clerk-box { min-height: 120px; margin-bottom: 10px; }
+    .fallback-link { background: transparent; border: none; color: #7dd3fc; font-size: 12px; cursor: pointer; padding: 4px 0; text-decoration: underline; }
+    #clerk_editor_user { position: fixed; top: 8px; right: 12px; z-index: 35; display: none; }
   </style>
+  <script
+    async
+    crossorigin="anonymous"
+    data-clerk-publishable-key="pk_test_YW1hemluZy1sYWItOTE0My5jbGVyay5hY2NvdW50cy5kZXYk"
+    src="https://cdn.jsdelivr.net/npm/@clerk/clerk-js@5/dist/clerk.browser.js"
+    type="text/javascript">
+  </script>
 </head>
 <body>
   <div id="sycnui_landing">
@@ -63,7 +73,7 @@
         <img src="sycnui-logo.png" alt="sycnUI logo" />
         <span>sycnUI</span>
       </div>
-      <span class="badge">Cloud Workspace · MongoDB Sync</span>
+      <span class="badge">Clerk Auth · MongoDB Cloud Sync</span>
     </header>
 
     <main class="hero">
@@ -76,16 +86,29 @@
           <div class="feat"><strong>Project-Scoped AI</strong><span>Each tab runs its own isolated AI session in the background.</span></div>
           <div class="feat"><strong>MongoDB Cloud Sync</strong><span>Designs, models, credentials, and chats stored cleanly in the cloud.</span></div>
           <div class="feat"><strong>Vector &amp; Auto Layout</strong><span>Crisp responsive frames with real-time layout audit checks.</span></div>
-          <div class="feat"><strong>Strict Workspace Auth</strong><span>Sign in once to unlock your private cloud projects.</span></div>
+          <div class="feat"><strong>Strict Clerk Auth</strong><span>Google, GitHub, and Email authentication across Desktop and Web.</span></div>
         </div>
       </section>
 
       <section class="auth-card">
-        <div class="tabs">
-          <button id="tab_login" class="tab-btn active" type="button">Sign In</button>
-          <button id="tab_register" class="tab-btn" type="button">Create Account</button>
+        <div class="field">
+          <label for="auth_server">Cloud Server</label>
+          <input id="auth_server" type="url" value="http://127.0.0.1:47901" required />
         </div>
-        <form id="auth_form">
+        <div id="clerk_auth_wrap">
+          <div class="tabs">
+            <button id="clerk_tab_in" class="tab-btn active" type="button">Sign In (Clerk)</button>
+            <button id="clerk_tab_up" class="tab-btn" type="button">Create Account</button>
+          </div>
+          <div id="clerk_mount" class="clerk-box"></div>
+          <div id="clerk_status" class="err"></div>
+          <button id="toggle_fallback" class="fallback-link" type="button">Or sign in with direct server email/password</button>
+        </div>
+        <form id="auth_form" style="display:none; margin-top: 10px;">
+          <div class="tabs">
+            <button id="tab_login" class="tab-btn active" type="button">Sign In</button>
+            <button id="tab_register" class="tab-btn" type="button">Create Account</button>
+          </div>
           <div id="name_wrap" class="field" style="display:none;">
             <label for="auth_name">Name</label>
             <input id="auth_name" type="text" placeholder="Your name" />
@@ -98,19 +121,16 @@
             <label for="auth_password">Password</label>
             <input id="auth_password" type="password" required minlength="8" placeholder="At least 8 characters" />
           </div>
-          <div class="field">
-            <label for="auth_server">Cloud Server</label>
-            <input id="auth_server" type="url" value="http://127.0.0.1:47901" required />
-          </div>
           <button id="auth_submit" class="cta" type="submit">Sign In &amp; Open Editor</button>
           <div id="auth_error" class="err"></div>
         </form>
       </section>
     </main>
 
-    <footer class="foot">sycnUI Web Studio · Strict Cloud Session Mode (no localStorage fallback)</footer>
+    <footer class="foot">sycnUI Web Studio · Clerk Auth + MongoDB Cloud Sync (no localStorage fallback)</footer>
   </div>
 
+  <div id="clerk_editor_user"></div>
   <canvas id="figcraft_canvas"></canvas>
   <div id="figcraft_loading">Loading sycnUI Editor&hellip;</div>
 
@@ -120,6 +140,11 @@
       const landing = document.getElementById("sycnui_landing");
       const canvas = document.getElementById("figcraft_canvas");
       const loading = document.getElementById("figcraft_loading");
+      const serverInput = document.getElementById("auth_server");
+      const desktopCallback = qs.get("desktop_callback") || "";
+      if (qs.get("server")) {
+        serverInput.value = qs.get("server");
+      }
 
       // Embedded host or automated control session bypasses marketing gate.
       if (qs.get("host") === "parent" || qs.has("control")) {
@@ -136,6 +161,18 @@
       const submitBtn = document.getElementById("auth_submit");
       const errEl = document.getElementById("auth_error");
       const form = document.getElementById("auth_form");
+      const toggleFallback = document.getElementById("toggle_fallback");
+      const clerkTabIn = document.getElementById("clerk_tab_in");
+      const clerkTabUp = document.getElementById("clerk_tab_up");
+      const clerkMount = document.getElementById("clerk_mount");
+      const clerkStatus = document.getElementById("clerk_status");
+      const clerkEditorUser = document.getElementById("clerk_editor_user");
+      let hydrated = false;
+
+      toggleFallback.addEventListener("click", () => {
+        const show = form.style.display === "none";
+        form.style.display = show ? "block" : "none";
+      });
 
       function setMode(reg) {
         registerMode = reg;
@@ -148,6 +185,119 @@
       tabLogin.addEventListener("click", () => setMode(false));
       tabReg.addEventListener("click", () => setMode(true));
 
+      async function hydrateCloudAndEnter(server, token, userId, email, name) {
+        const headers = { "Authorization": "Bearer " + token };
+        const [sessionRes, settingsRes, listRes, chatsListRes] = await Promise.all([
+          fetch(server + "/account/session", { headers }).then(r => r.ok ? r.json() : null).catch(() => null),
+          fetch(server + "/cloud/settings", { headers }).then(r => r.ok ? r.json() : null).catch(() => null),
+          fetch(server + "/cloud/list", { headers }).then(r => r.ok ? r.json() : null).catch(() => null),
+          fetch(server + "/cloud/chats", { headers }).then(r => r.ok ? r.json() : null).catch(() => null)
+        ]);
+
+        const chatPairs = [];
+        const summaries = (chatsListRes && Array.isArray(chatsListRes.chats)) ? chatsListRes.chats : [];
+        await Promise.all(summaries.map(async (item) => {
+          const docId = item && item.documentId ? String(item.documentId) : "";
+          if (!docId) return;
+          const c = await fetch(server + "/cloud/chat/" + encodeURIComponent(docId), { headers })
+            .then(r => r.ok ? r.json() : null)
+            .catch(() => null);
+          if (c) chatPairs.push([docId, c]);
+        }));
+
+        const displayName = (sessionRes && sessionRes.name) ? sessionRes.name : name;
+        const docsList = (listRes && Array.isArray(listRes.documents)) ? listRes.documents : [];
+
+        window.__SYCNUI_AUTH = {
+          server,
+          token,
+          userId: userId || (sessionRes && sessionRes.userId) || "",
+          email: (sessionRes && sessionRes.email) || email,
+          name: displayName || "",
+          settingsJson: settingsRes ? JSON.stringify(settingsRes) : "",
+          documentsJson: JSON.stringify(docsList),
+          chatsJson: JSON.stringify(chatPairs)
+        };
+        landing.style.display = "none";
+        canvas.style.display = "block";
+        loading.style.display = "flex";
+        window.dispatchEvent(new CustomEvent("sycnui-authenticated"));
+      }
+
+      async function completeClerkSession(clerk) {
+        if (hydrated || !clerk.user || !clerk.session) return;
+        const jwt = await clerk.session.getToken();
+        if (!jwt) return;
+        const email = clerk.user.primaryEmailAddress ? clerk.user.primaryEmailAddress.emailAddress : "";
+        const name = clerk.user.fullName || clerk.user.firstName || email || "User";
+
+        if (desktopCallback && (desktopCallback.startsWith("http://127.0.0.1:") || desktopCallback.startsWith("http://localhost:"))) {
+          hydrated = true;
+          const sep = desktopCallback.includes("?") ? "&" : "?";
+          window.location.href = desktopCallback + sep + "token=" + encodeURIComponent(jwt) + "&email=" + encodeURIComponent(email) + "&name=" + encodeURIComponent(name);
+          return;
+        }
+
+        hydrated = true;
+        const server = serverInput.value.trim().replace(/\/+$/, "");
+        try {
+          const exRes = await fetch(server + "/account/clerk", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "Authorization": "Bearer " + jwt },
+            body: JSON.stringify({ email, name })
+          });
+          const exData = await exRes.json().catch(() => ({}));
+          if (!exRes.ok || !exData.token) {
+            hydrated = false;
+            throw new Error(exData.error || "Clerk session exchange failed");
+          }
+          clerkEditorUser.style.display = "block";
+          clerk.mountUserButton(clerkEditorUser, { afterSignOutUrl: window.location.pathname });
+          await hydrateCloudAndEnter(server, exData.token, exData.userId, exData.email || email, exData.name || name);
+        } catch (err) {
+          hydrated = false;
+          clerkStatus.textContent = err && err.message ? err.message : "Could not reach cloud server";
+        }
+      }
+
+      function renderClerkWidget(clerk, signUp) {
+        clerkTabIn.classList.toggle("active", !signUp);
+        clerkTabUp.classList.toggle("active", signUp);
+        clerkMount.innerHTML = "";
+        if (signUp) {
+          clerk.mountSignUp(clerkMount);
+        } else {
+          clerk.mountSignIn(clerkMount);
+        }
+      }
+
+      window.addEventListener("load", async () => {
+        const clerk = window.Clerk;
+        if (!clerk) {
+          clerkStatus.textContent = "Clerk SDK offline — use direct email/password below.";
+          form.style.display = "block";
+          return;
+        }
+        try {
+          await clerk.load();
+          if (clerk.user && clerk.session) {
+            await completeClerkSession(clerk);
+            return;
+          }
+          renderClerkWidget(clerk, false);
+          clerkTabIn.addEventListener("click", () => renderClerkWidget(clerk, false));
+          clerkTabUp.addEventListener("click", () => renderClerkWidget(clerk, true));
+          clerk.addListener(() => {
+            if (clerk.user && clerk.session) {
+              completeClerkSession(clerk);
+            }
+          });
+        } catch (err) {
+          clerkStatus.textContent = "Clerk unavailable (" + (err && err.message ? err.message : "offline") + ").";
+          form.style.display = "block";
+        }
+      });
+
       form.addEventListener("submit", async (ev) => {
         ev.preventDefault();
         errEl.textContent = "";
@@ -155,7 +305,7 @@
         const email = document.getElementById("auth_email").value.trim();
         const password = document.getElementById("auth_password").value;
         const name = document.getElementById("auth_name").value.trim();
-        const server = document.getElementById("auth_server").value.trim().replace(/\/+$/, "");
+        const server = serverInput.value.trim().replace(/\/+$/, "");
 
         try {
           if (registerMode) {
@@ -177,43 +327,7 @@
           if (!loginRes.ok || !loginData.token) {
             throw new Error(loginData.error || "Sign in failed");
           }
-
-          const headers = { "Authorization": "Bearer " + loginData.token };
-          const [sessionRes, settingsRes, listRes, chatsListRes] = await Promise.all([
-            fetch(server + "/account/session", { headers }).then(r => r.ok ? r.json() : null).catch(() => null),
-            fetch(server + "/cloud/settings", { headers }).then(r => r.ok ? r.json() : null).catch(() => null),
-            fetch(server + "/cloud/list", { headers }).then(r => r.ok ? r.json() : null).catch(() => null),
-            fetch(server + "/cloud/chats", { headers }).then(r => r.ok ? r.json() : null).catch(() => null)
-          ]);
-
-          const chatPairs = [];
-          const summaries = (chatsListRes && Array.isArray(chatsListRes.chats)) ? chatsListRes.chats : [];
-          await Promise.all(summaries.map(async (item) => {
-            const docId = item && item.documentId ? String(item.documentId) : "";
-            if (!docId) return;
-            const c = await fetch(server + "/cloud/chat/" + encodeURIComponent(docId), { headers })
-              .then(r => r.ok ? r.json() : null)
-              .catch(() => null);
-            if (c) chatPairs.push([docId, c]);
-          }));
-
-          const displayName = (sessionRes && sessionRes.name) ? sessionRes.name : name;
-          const docsList = (listRes && Array.isArray(listRes.documents)) ? listRes.documents : [];
-
-          window.__SYCNUI_AUTH = {
-            server,
-            token: loginData.token,
-            userId: loginData.userId || (sessionRes && sessionRes.userId) || "",
-            email: (sessionRes && sessionRes.email) || email,
-            name: displayName || "",
-            settingsJson: settingsRes ? JSON.stringify(settingsRes) : "",
-            documentsJson: JSON.stringify(docsList),
-            chatsJson: JSON.stringify(chatPairs)
-          };
-          landing.style.display = "none";
-          canvas.style.display = "block";
-          loading.style.display = "flex";
-          window.dispatchEvent(new CustomEvent("sycnui-authenticated"));
+          await hydrateCloudAndEnter(server, loginData.token, loginData.userId, email, name);
         } catch (err) {
           errEl.textContent = err && err.message ? err.message : "Could not reach server";
         } finally {

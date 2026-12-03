@@ -59,6 +59,8 @@ pub struct Accounts {
     locked: HashMap<std::net::IpAddr, Instant>,
     /// The wrong passwords each address has tried since its last success.
     failures: HashMap<std::net::IpAddr, usize>,
+    /// Clerk RS256 JWKS verifier (`app_3Mxw9iBnXSzpoihgl3lI6E0se53`).
+    clerk: crate::clerk::ClerkVerifier,
 }
 
 impl Accounts {
@@ -81,7 +83,15 @@ impl Accounts {
                 accounts.insert(email.to_lowercase(), Account { id, email, name, hash, created });
             }
         }
-        Self { dir, mongo: None, accounts, sessions: HashMap::new(), locked: HashMap::new(), failures: HashMap::new() }
+        Self {
+            dir,
+            mongo: None,
+            accounts,
+            sessions: HashMap::new(),
+            locked: HashMap::new(),
+            failures: HashMap::new(),
+            clerk: crate::clerk::ClerkVerifier::from_env(),
+        }
     }
 
     /// Connect the accounts store to MongoDB when `MONGO_URL` or `MONGODB_URI` is configured.
@@ -103,6 +113,7 @@ impl Accounts {
                     sessions: HashMap::new(),
                     locked: HashMap::new(),
                     failures: HashMap::new(),
+                    clerk: crate::clerk::ClerkVerifier::from_env(),
                 }
             }
             Err(e) => {
@@ -205,12 +216,54 @@ impl Accounts {
         }
     }
 
-    /// The account a token names, if the session is alive.
-    fn account_info(&self, token: &str) -> Option<(String, String, String)> {
+    /// The account a token names, if the session is alive (supports Clerk JWTs and cloud tokens).
+    fn account_info(&mut self, token: &str) -> Option<(String, String, String)> {
+        if crate::clerk::ClerkVerifier::looks_like_jwt(token) {
+            let claims = self.clerk.verify_jwt(token).ok()?;
+            return self.resolve_clerk_account(&claims.sub, &claims.email, &claims.name, &claims.external_id).ok();
+        }
         if let Some(mongo) = &self.mongo {
             return mongo.session_user(token);
         }
         self.account_of(token).map(|a| (a.id.clone(), a.email.clone(), a.name.clone()))
+    }
+
+    fn resolve_clerk_account(&mut self, clerk_sub: &str, email: &str, name: &str, external_id: &str) -> Result<(String, String, String), String> {
+        let email_clean = if email.trim().is_empty() { format!("{clerk_sub}@clerk.user") } else { email.trim().to_lowercase() };
+        if let Some(mongo) = &self.mongo {
+            return mongo.find_or_provision_clerk_user(clerk_sub, &email_clean, name, external_id);
+        }
+        let key = email_clean.clone();
+        if let Some(acc) = self.accounts.get(&key) {
+            return Ok((acc.id.clone(), acc.email.clone(), acc.name.clone()));
+        }
+        let id = figcraft_collab_net::token::file_id().map_err(|e| e.to_string())?;
+        let account = Account { id: id.clone(), email: email_clean.clone(), name: name.trim().to_string(), hash: "clerk".into(), created: now() };
+        self.accounts.insert(key, account);
+        self.persist();
+        Ok((id, email_clean, name.trim().to_string()))
+    }
+
+    fn exchange_clerk_session(
+        &mut self,
+        clerk_jwt: &str,
+        hint_email: &str,
+        hint_name: &str,
+        from: std::net::IpAddr,
+    ) -> Result<(String, String, String, String, String), String> {
+        let claims = self.clerk.verify_jwt(clerk_jwt)?;
+        let email = if !claims.email.is_empty() { claims.email.as_str() } else { hint_email };
+        let name = if !claims.name.is_empty() { claims.name.as_str() } else { hint_name };
+        let (sub, final_email, final_name) = self.resolve_clerk_account(&claims.sub, email, name, &claims.external_id)?;
+        let session_token = if let Some(mongo) = &self.mongo {
+            mongo.issue_session_for_sub(&sub, from)?
+        } else {
+            let tok = figcraft_collab_net::token::secret().map_err(|e| e.to_string())?;
+            let hashed = crate::store::hash(&tok);
+            self.sessions.insert(hashed, (sub.clone(), Instant::now() + SESSION_LIFETIME));
+            tok
+        };
+        Ok((session_token, sub, final_email, final_name, claims.sub))
     }
 
     /// The account a token names, if the session is alive.
@@ -477,6 +530,28 @@ fn route(accounts: &mut Accounts, peer: std::net::IpAddr, method: &str, path: &s
             }
             Err(e) => e,
         },
+        ("GET", "/account/clerk/config") => json(json!({
+            "publishableKey": accounts.clerk.publishable_key,
+            "issuer": accounts.clerk.issuer,
+        })),
+        ("POST", "/account/clerk") => {
+            let Some(jwt) = token else {
+                return error("401", "Clerk session token required in Authorization header".into());
+            };
+            let v = serde_json::from_slice::<Value>(body).unwrap_or(Value::Null);
+            let hint_email = v.get("email").and_then(Value::as_str).unwrap_or_default().to_string();
+            let hint_name = v.get("name").and_then(Value::as_str).unwrap_or_default().to_string();
+            match accounts.exchange_clerk_session(jwt, &hint_email, &hint_name, peer) {
+                Ok((sess_tok, user_id, email, name, clerk_user_id)) => json(json!({
+                    "token": sess_tok,
+                    "userId": user_id,
+                    "email": email,
+                    "name": name,
+                    "clerkUserId": clerk_user_id,
+                })),
+                Err(e) => error("401", e),
+            }
+        }
         ("GET", "/account/session") => match token.and_then(|t| accounts.account_info(t)) {
             Some((sub, email, name)) => json(json!({"email": email, "name": name, "userId": sub})),
             None => error("401", "the session has ended; sign in again".into()),

@@ -72,6 +72,10 @@ impl MongoStore {
             .create_index(IndexModel::builder().keys(doc! { "email": 1 }).options(uniq.clone()).build())
             .run()
             .map_err(|e| format!("users.email index: {e}"))?;
+        self.users()
+            .create_index(IndexModel::builder().keys(doc! { "clerkId": 1 }).build())
+            .run()
+            .map_err(|e| format!("users.clerkId index: {e}"))?;
         self.sessions()
             .create_index(IndexModel::builder().keys(doc! { "tokenHash": 1 }).options(uniq.clone()).build())
             .run()
@@ -196,6 +200,111 @@ impl MongoStore {
         }
     }
 
+    /// Link an authenticated Clerk user (`clerk_sub`) to an existing MongoDB user (by `clerkId`,
+    /// `external_id`, or `email`) or provision a new cloud account cleanly.
+    pub fn find_or_provision_clerk_user(
+        &self,
+        clerk_sub: &str,
+        email: &str,
+        name: &str,
+        hint_external_id: &str,
+    ) -> Result<(String, String, String), String> {
+        let email_norm = email.trim().to_lowercase();
+        let name_clean = name.trim();
+        let now_dt = BsonDateTime::now();
+
+        let existing =
+            self.users()
+                .find_one(doc! { "clerkId": clerk_sub })
+                .run()
+                .map_err(|e| e.to_string())?
+                .or_else(|| {
+                    if !hint_external_id.is_empty() { self.users().find_one(doc! { "sub": hint_external_id }).run().ok().flatten() } else { None }
+                })
+                .or_else(|| if !email_norm.is_empty() { self.users().find_one(doc! { "email": &email_norm }).run().ok().flatten() } else { None });
+
+        if let Some(doc) = existing {
+            let sub = doc.get_str("sub").unwrap_or_default().to_string();
+            let cur_email = doc.get_str("email").unwrap_or_default().to_string();
+            let cur_name = doc.get_str("name").unwrap_or_default().to_string();
+            let final_email = if cur_email.is_empty() { email_norm } else { cur_email };
+            let final_name = if !name_clean.is_empty() { name_clean.to_string() } else { cur_name };
+            let _ = self
+                .users()
+                .update_one(
+                    doc! { "sub": &sub },
+                    doc! {
+                        "$set": {
+                            "clerkId": clerk_sub,
+                            "email": &final_email,
+                            "name": &final_name,
+                            "lastLoginAt": now_dt,
+                            "updatedAt": now_dt,
+                        }
+                    },
+                )
+                .run();
+            return Ok((sub, final_email, final_name));
+        }
+
+        if self.account_count() >= MAX_ACCOUNTS {
+            return Err("this server keeps no more accounts".into());
+        }
+        let sub = token::file_id()?;
+        self.users()
+            .insert_one(doc! {
+                "sub": &sub,
+                "clerkId": clerk_sub,
+                "email": &email_norm,
+                "name": name_clean,
+                "passwordHash": "",
+                "lastLoginAt": now_dt,
+                "createdAt": now_dt,
+                "updatedAt": now_dt,
+            })
+            .run()
+            .map_err(|e| format!("failed provisioning Clerk user: {e}"))?;
+        Ok((sub, email_norm, name_clean.to_string()))
+    }
+
+    /// Issue a durable cloud session token for an already-verified `sub`.
+    pub fn issue_session_for_sub(&self, sub: &str, from: IpAddr) -> Result<String, String> {
+        let raw_token = token::secret()?;
+        let token_hash = crate::store::hash(&raw_token);
+        let now_dt = BsonDateTime::now();
+        let expires_ms = now_dt.timestamp_millis().saturating_add(SESSION_LIFETIME.as_millis() as i64);
+        let expires_dt = BsonDateTime::from_millis(expires_ms);
+        self.sessions()
+            .insert_one(doc! {
+                "tokenHash": token_hash,
+                "sub": sub,
+                "lastUsedAt": now_dt,
+                "expiresAt": expires_dt,
+                "createdAt": now_dt,
+                "ip": from.to_string(),
+            })
+            .run()
+            .map_err(|e| format!("failed creating session: {e}"))?;
+        Ok(raw_token)
+    }
+
+    /// List non-secret user summaries `(sub, email, name)`.
+    pub fn list_user_summaries(&self) -> Vec<(String, String, String)> {
+        let mut out = Vec::new();
+        let Ok(cursor) = self.users().find(doc! {}).run() else {
+            return out;
+        };
+        for item in cursor.flatten() {
+            let sub = item.get_str("sub").unwrap_or_default().to_string();
+            let email = item.get_str("email").unwrap_or_default().to_string();
+            let name = item.get_str("name").unwrap_or_default().to_string();
+            if !sub.is_empty() && !email.is_empty() {
+                out.push((sub, email, name));
+            }
+        }
+        out
+    }
+
     pub fn session_user(&self, token: &str) -> Option<(String, String, String)> {
         let token_hash = crate::store::hash(token);
         let sess = self.sessions().find_one(doc! { "tokenHash": &token_hash }).run().ok()??;
@@ -208,7 +317,7 @@ impl MongoStore {
         }
         let sub = sess.get_str("sub").ok()?.to_string();
         let user = self.users().find_one(doc! { "sub": &sub }).run().ok()??;
-        let email = user.get_str("email").ok()?.to_string();
+        let email = user.get_str("email").unwrap_or("").to_string();
         let name = user.get_str("name").unwrap_or("").to_string();
         let _ = self.sessions().update_one(doc! { "tokenHash": &token_hash }, doc! { "$set": { "lastUsedAt": BsonDateTime::now() } }).run();
         Some((sub, email, name))

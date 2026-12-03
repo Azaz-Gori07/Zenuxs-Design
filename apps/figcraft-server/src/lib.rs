@@ -9,6 +9,7 @@
 //! links are the access, and the server key manages files.
 
 pub mod abuse;
+pub mod clerk;
 pub mod cli;
 pub mod codes;
 pub mod config;

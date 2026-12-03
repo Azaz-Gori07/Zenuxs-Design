@@ -38,6 +38,9 @@ impl CloudSession for Cloud {
     fn login(&mut self, email: &str, password: &str) -> Result<String, TransportError> {
         Cloud::login(self, email, password)
     }
+    fn exchange_clerk(&mut self, jwt: &str, email: &str, name: &str) -> Result<(String, String, String, String), TransportError> {
+        Cloud::exchange_clerk(self, jwt, email, name)
+    }
     fn session(&mut self) -> Result<(String, String), TransportError> {
         Cloud::session(self)
     }
@@ -332,6 +335,27 @@ impl Cloud {
         }
         self.token = Some(token.clone());
         Ok(token)
+    }
+
+    /// Exchange a verified Clerk JWT for a cloud session token.
+    pub fn exchange_clerk(&mut self, jwt: &str, email: &str, name: &str) -> Result<(String, String, String, String), TransportError> {
+        self.token = Some(jwt.to_string());
+        let (status, body) = self.call_raw("POST", "/account/clerk", Some(json!({"email": email, "name": name})), None)?;
+        if status != 200 {
+            self.token = None;
+            return Err(Self::error_of(status, &body));
+        }
+        let answer: Value = serde_json::from_slice(&body).map_err(|e| TransportError::BadResponse(e.to_string()))?;
+        let token = answer.get("token").and_then(Value::as_str).unwrap_or_default().to_string();
+        if token.is_empty() {
+            self.token = None;
+            return Err(TransportError::BadResponse("the answer held no token".into()));
+        }
+        let user_id = answer.get("userId").and_then(Value::as_str).unwrap_or_default().to_string();
+        let email = answer.get("email").and_then(Value::as_str).unwrap_or(email).to_string();
+        let name = answer.get("name").and_then(Value::as_str).unwrap_or(name).to_string();
+        self.token = Some(token.clone());
+        Ok((token, user_id, email, name))
     }
 
     /// Who is signed in.
