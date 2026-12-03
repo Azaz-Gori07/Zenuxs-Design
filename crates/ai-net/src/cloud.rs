@@ -71,6 +71,158 @@ impl CloudSession for Cloud {
     fn put_chat(&mut self, doc_id: &str, chat: &Value) -> Result<(), TransportError> {
         Cloud::put_chat(self, doc_id, chat)
     }
+    #[cfg(target_arch = "wasm32")]
+    fn register_fut(&mut self, email: String, password: String, name: String) -> figcraft_ai::media::BoxFuture<'_, Result<String, TransportError>> {
+        Box::pin(async move {
+            let answer = self.call_web("POST", "/account/register", Some(json!({"email": email, "password": password, "name": name})), None).await?;
+            Ok(answer.get("userId").and_then(Value::as_str).unwrap_or_default().to_string())
+        })
+    }
+    #[cfg(target_arch = "wasm32")]
+    fn login_fut(&mut self, email: String, password: String) -> figcraft_ai::media::BoxFuture<'_, Result<String, TransportError>> {
+        Box::pin(async move {
+            let answer = self.call_web("POST", "/account/login", Some(json!({"email": email, "password": password})), None).await?;
+            let token = answer.get("token").and_then(Value::as_str).unwrap_or_default().to_string();
+            if token.is_empty() {
+                return Err(TransportError::BadResponse("the answer held no token".into()));
+            }
+            self.token = Some(token.clone());
+            Ok(token)
+        })
+    }
+    #[cfg(target_arch = "wasm32")]
+    fn logout_fut(&mut self) -> figcraft_ai::media::BoxFuture<'_, Result<(), TransportError>> {
+        Box::pin(async move {
+            let _ = self.call_web("POST", "/account/logout", Some(json!({})), None).await;
+            self.token = None;
+            Ok(())
+        })
+    }
+    #[cfg(target_arch = "wasm32")]
+    fn list_fut(&mut self) -> figcraft_ai::media::BoxFuture<'_, Result<Vec<CloudDocument>, TransportError>> {
+        Box::pin(async move {
+            let answer = self.call_web("GET", "/cloud/list", None, None).await?;
+            let mut out = Vec::new();
+            for document in answer.get("documents").and_then(Value::as_array).cloned().unwrap_or_default() {
+                let id = document.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
+                let name = document.get("name").and_then(Value::as_str).unwrap_or_default().to_string();
+                if !id.is_empty() {
+                    out.push(CloudDocument { id, name });
+                }
+            }
+            Ok(out)
+        })
+    }
+    #[cfg(target_arch = "wasm32")]
+    fn put_fut(&mut self, id: String, bytes: Vec<u8>) -> figcraft_ai::media::BoxFuture<'_, Result<(), TransportError>> {
+        Box::pin(async move {
+            let (status, body) = self.call_raw_web("PUT", &format!("/cloud/put/{id}"), None, Some(&bytes)).await?;
+            if status != 200 {
+                return Err(Self::error_of(status, &body));
+            }
+            Ok(())
+        })
+    }
+    #[cfg(target_arch = "wasm32")]
+    fn get_fut(&mut self, id: String) -> figcraft_ai::media::BoxFuture<'_, Result<Vec<u8>, TransportError>> {
+        Box::pin(async move {
+            let (status, body) = self.call_raw_web("GET", &format!("/cloud/get/{id}"), None, None).await?;
+            if status != 200 {
+                return Err(Self::error_of(status, &body));
+            }
+            Ok(body)
+        })
+    }
+    #[cfg(target_arch = "wasm32")]
+    fn delete_fut(&mut self, id: String) -> figcraft_ai::media::BoxFuture<'_, Result<(), TransportError>> {
+        Box::pin(async move {
+            let (status, body) = self.call_raw_web("DELETE", &format!("/cloud/delete/{id}"), None, None).await?;
+            if status != 200 {
+                return Err(Self::error_of(status, &body));
+            }
+            Ok(())
+        })
+    }
+    #[cfg(target_arch = "wasm32")]
+    fn get_settings_fut(&mut self) -> figcraft_ai::media::BoxFuture<'_, Result<Value, TransportError>> {
+        Box::pin(async move { self.call_web("GET", "/cloud/settings", None, None).await })
+    }
+    #[cfg(target_arch = "wasm32")]
+    fn put_settings_fut(&mut self, settings: Value) -> figcraft_ai::media::BoxFuture<'_, Result<(), TransportError>> {
+        Box::pin(async move {
+            let (status, body) = self.call_raw_web("PUT", "/cloud/settings", Some(settings), None).await?;
+            if status != 200 {
+                return Err(Self::error_of(status, &body));
+            }
+            Ok(())
+        })
+    }
+    #[cfg(target_arch = "wasm32")]
+    fn list_chats_fut(&mut self) -> figcraft_ai::media::BoxFuture<'_, Result<Vec<Value>, TransportError>> {
+        Box::pin(async move {
+            let answer = self.call_web("GET", "/cloud/chats", None, None).await?;
+            Ok(answer.get("chats").and_then(Value::as_array).cloned().unwrap_or_default())
+        })
+    }
+    #[cfg(target_arch = "wasm32")]
+    fn get_chat_fut(&mut self, doc_id: String) -> figcraft_ai::media::BoxFuture<'_, Result<Value, TransportError>> {
+        Box::pin(async move { self.call_web("GET", &format!("/cloud/chat/{doc_id}"), None, None).await })
+    }
+    #[cfg(target_arch = "wasm32")]
+    fn put_chat_fut(&mut self, doc_id: String, chat: Value) -> figcraft_ai::media::BoxFuture<'_, Result<(), TransportError>> {
+        Box::pin(async move {
+            let (status, body) = self.call_raw_web("PUT", &format!("/cloud/chat/{doc_id}"), Some(chat), None).await?;
+            if status != 200 {
+                return Err(Self::error_of(status, &body));
+            }
+            Ok(())
+        })
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl Cloud {
+    async fn call_raw_web(&self, method: &str, path: &str, body: Option<Value>, bytes: Option<&[u8]>) -> Result<(u16, Vec<u8>), TransportError> {
+        use wasm_bindgen::JsCast as _;
+        use wasm_bindgen_futures::JsFuture;
+
+        let window = web_sys::window().ok_or(TransportError::Network)?;
+        let headers = web_sys::Headers::new().map_err(|_| TransportError::Network)?;
+        if let Some(token) = &self.token {
+            let _ = headers.set("authorization", &format!("Bearer {token}"));
+        }
+        let init = web_sys::RequestInit::new();
+        init.set_method(method);
+        if let Some(raw) = bytes {
+            let _ = headers.set("content-type", "application/octet-stream");
+            let arr = js_sys::Uint8Array::from(raw);
+            init.set_body(&wasm_bindgen::JsValue::from(arr));
+        } else if let Some(b) = body {
+            let _ = headers.set("content-type", "application/json");
+            let text = serde_json::to_string(&b).map_err(|e| TransportError::BadResponse(e.to_string()))?;
+            init.set_body(&wasm_bindgen::JsValue::from_str(&text));
+        }
+        init.set_headers(&headers);
+        let url = format!("{}{path}", self.url);
+        let req = web_sys::Request::new_with_str_and_init(&url, &init).map_err(|_| TransportError::Network)?;
+        let resp_val = JsFuture::from(window.fetch_with_request(&req)).await.map_err(|_| TransportError::Network)?;
+        let resp: web_sys::Response = resp_val.dyn_into().map_err(|_| TransportError::Network)?;
+        let status = resp.status();
+        let buf_promise = resp.array_buffer().map_err(|_| TransportError::Network)?;
+        let buf = JsFuture::from(buf_promise).await.map_err(|_| TransportError::Network)?;
+        let u8arr = js_sys::Uint8Array::new(&buf);
+        let mut out = vec![0u8; u8arr.length() as usize];
+        u8arr.copy_to(&mut out);
+        Ok((status, out))
+    }
+
+    async fn call_web(&self, method: &str, path: &str, body: Option<Value>, bytes: Option<&[u8]>) -> Result<Value, TransportError> {
+        let (status, raw) = self.call_raw_web(method, path, body, bytes).await?;
+        if status != 200 {
+            return Err(Self::error_of(status, &raw));
+        }
+        serde_json::from_slice(&raw).map_err(|e| TransportError::BadResponse(format!("the answer was not JSON: {e}")))
+    }
 }
 
 /// The desktop build's cloud factory.

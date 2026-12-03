@@ -70,24 +70,6 @@ pub fn start() {
                     // is stored in localStorage; cloud DB supplies session state and settings.
                     session.credentials = Some(Box::new(figcraft_ai::credentials::MemoryCredentialStore::new()));
                     figcraft_engine::ai::seed_defaults(&mut session.prefs, session.credentials.as_mut());
-                    if let Some((server, token, email, name, settings_json)) = web_auth_state() {
-                        let _ = session.execute("ai.account.server", &serde_json::json!({"url": server}));
-                        let _ = session.execute(
-                            "ai.credential.set",
-                            &serde_json::json!({"integration": "cloud", "profileId": "session", "field": "token", "value": token}),
-                        );
-                        let display = if name.is_empty() { email } else { name };
-                        if !display.is_empty() {
-                            let _ = session.execute("collab.user", &serde_json::json!({"name": display}));
-                        }
-                        if !settings_json.is_empty()
-                            && let Ok(v) = serde_json::from_str::<serde_json::Value>(&settings_json)
-                            && let Some(models_val) = v.get("settings").and_then(|s| s.get("aiModelSettings"))
-                            && let Ok(models) = serde_json::from_value::<figcraft_ai::AIModelSettings>(models_val.clone())
-                        {
-                            session.prefs.ai.models = models;
-                        }
-                    }
                     let recovered = 0usize;
                     // Live sessions: the browser joins sessions and publishes files to servers;
                     // whatever arrives on the socket wakes the page for a frame.
@@ -101,6 +83,23 @@ pub fn start() {
                     // out through the page's `fetch` too, so a design can find real photographs
                     // here exactly as it does on the desktop.
                     fig.media_factory = std::sync::Arc::new(figcraft_ai_net::media::BrowserMediaFactory);
+                    // Cloud account, settings, documents, and per-tab chat sync over browser `fetch`.
+                    fig.cloud_factory = std::sync::Arc::new(figcraft_ai_net::cloud::CloudClientFactory);
+                    if let Some(auth) = web_auth_state() {
+                        let settings = serde_json::from_str::<serde_json::Value>(&auth.settings_json).ok();
+                        let docs: Vec<figcraft_ai::CloudDocument> = serde_json::from_str(&auth.documents_json).unwrap_or_default();
+                        let chats: Vec<(String, serde_json::Value)> = serde_json::from_str(&auth.chats_json).unwrap_or_default();
+                        figcraft_ui_egui::auth_gate::hydrate_cloud_workspace(
+                            &mut fig,
+                            &auth.server,
+                            &auth.token,
+                            &auth.email,
+                            &auth.name,
+                            settings.as_ref(),
+                            &docs,
+                            &chats,
+                        );
+                    }
                     fig.note_recovered(recovered);
                     if let Err(e) = crate::pasted::install(cc.egui_ctx.clone()) {
                         log::error!("couldn't listen for pasted images: {e:?}");
@@ -163,7 +162,17 @@ fn keep_unsaved_on_panic() {
     }));
 }
 
-fn web_auth_state() -> Option<(String, String, String, String, String)> {
+struct WebAuthState {
+    server: String,
+    token: String,
+    email: String,
+    name: String,
+    settings_json: String,
+    documents_json: String,
+    chats_json: String,
+}
+
+fn web_auth_state() -> Option<WebAuthState> {
     let window = web_sys::window()?;
     let val = js_sys::Reflect::get(&window, &wasm_bindgen::JsValue::from_str("__SYCNUI_AUTH")).ok()?;
     if val.is_null() || val.is_undefined() {
@@ -174,7 +183,15 @@ fn web_auth_state() -> Option<(String, String, String, String, String)> {
     if token.is_empty() {
         return None;
     }
-    Some((get_str("server"), token, get_str("email"), get_str("name"), get_str("settingsJson")))
+    Some(WebAuthState {
+        server: get_str("server"),
+        token,
+        email: get_str("email"),
+        name: get_str("name"),
+        settings_json: get_str("settingsJson"),
+        documents_json: get_str("documentsJson"),
+        chats_json: get_str("chatsJson"),
+    })
 }
 
 async fn wait_for_web_auth() {

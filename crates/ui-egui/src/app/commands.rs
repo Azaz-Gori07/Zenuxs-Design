@@ -341,6 +341,7 @@ impl FigApp {
         if crate::cloud_sync::drain(self) {
             ctx.request_repaint();
         }
+        crate::cloud_sync::auto_enqueue_dirty(self);
         crate::cloud_sync::start_due(self);
         updates_ui::tick(self, ctx);
         self.logic_ticked = true;

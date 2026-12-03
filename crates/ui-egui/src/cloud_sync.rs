@@ -25,6 +25,10 @@ pub struct SyncRuntime {
     /// The next time to wake, in milliseconds since the epoch (0: as soon as possible).
     /// When to next wake the worker, in milliseconds since the epoch.
     pub next_wake_ms: u64,
+    /// Last synced revision per document UID for automatic cloud saves.
+    last_synced_revs: std::collections::HashMap<u64, u64>,
+    #[cfg(not(target_arch = "wasm32"))]
+    _thread: Option<std::thread::JoinHandle<()>>,
 }
 
 /// What the worker answers.
@@ -96,27 +100,44 @@ pub fn start_due(app: &mut FigApp) -> bool {
     let id = job.id.clone();
     let kind = job.kind;
     let document = job.document.clone();
-    let spawn = std::thread::Builder::new().name("figcraft-cloud-sync".into()).spawn(move || {
-        let mut session = factory.make(server, token);
-        let result = match kind {
-            SyncKind::Put => session.put(&document, &payload).map_err(|e| e.message()),
-            SyncKind::Delete => session.delete(&document).map_err(|e| e.message()),
-        };
-        let _ = tx.send(SyncReply { id: id.clone(), result });
-    });
-    match spawn {
-        Ok(thread) => {
-            // The handle is kept until the reply lands; dropping it detaches the worker.
-            let _ = thread;
-            app.ui.sync_worker.reply = Some(rx);
-            app.ui.sync_worker.job = Some(job.id.clone());
-            app.run("ai.cloud.sync.begin", json!({"id": job.id}));
-            true
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let spawn = std::thread::Builder::new().name("figcraft-cloud-sync".into()).spawn(move || {
+            let mut session = factory.make(server, token);
+            let result = match kind {
+                SyncKind::Put => session.put(&document, &payload).map_err(|e| e.message()),
+                SyncKind::Delete => session.delete(&document).map_err(|e| e.message()),
+            };
+            let _ = tx.send(SyncReply { id: id.clone(), result });
+        });
+        match spawn {
+            Ok(thread) => {
+                app.ui.sync_worker.reply = Some(rx);
+                app.ui.sync_worker.job = Some(job.id.clone());
+                app.ui.sync_worker._thread = Some(thread);
+                app.run("ai.cloud.sync.begin", json!({"id": job.id}));
+                true
+            }
+            Err(e) => {
+                app.run("ai.cloud.sync.done", json!({"id": job.id, "ok": false, "error": format!("the worker could not start: {e}")}));
+                true
+            }
         }
-        Err(e) => {
-            app.run("ai.cloud.sync.done", json!({"id": job.id, "ok": false, "error": format!("the worker could not start: {e}")}));
-            true
-        }
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        app.ui.sync_worker.reply = Some(rx);
+        app.ui.sync_worker.job = Some(job.id.clone());
+        app.run("ai.cloud.sync.begin", json!({"id": job.id}));
+        wasm_bindgen_futures::spawn_local(async move {
+            let mut session = factory.make(server, token);
+            let result = match kind {
+                SyncKind::Put => session.put_fut(document, payload).await.map_err(|e| e.message()),
+                SyncKind::Delete => session.delete_fut(document).await.map_err(|e| e.message()),
+            };
+            let _ = tx.send(SyncReply { id, result });
+        });
+        true
     }
 }
 
@@ -151,6 +172,32 @@ pub fn status_text(outbox: &SyncOutbox) -> String {
     }
 }
 
+/// Whether a cloud account server URL and session token are present.
+pub fn has_cloud_token(app: &FigApp) -> bool {
+    cloud_server_and_token(app).is_some()
+}
+
+/// Enqueue active dirty documents for background cloud sync when signed in and idle.
+pub fn auto_enqueue_dirty(app: &mut FigApp) {
+    if !has_cloud_token(app) || app.ui.sync_worker.reply.is_some() || app.session.prefs.ai.sync.pending() > 0 {
+        return;
+    }
+    let candidate = app
+        .session
+        .ds()
+        .ok()
+        .filter(|d| d.branch_of.is_none() && d.preview.is_none() && d.interaction.is_none() && d.text_preview.is_none() && d.is_dirty())
+        .map(|d| (d.uid, d.revision));
+    let Some((uid, rev)) = candidate else {
+        return;
+    };
+    if app.ui.sync_worker.last_synced_revs.get(&uid).copied() == Some(rev) {
+        return;
+    }
+    app.ui.sync_worker.last_synced_revs.insert(uid, rev);
+    app.run("ai.cloud.sync.enqueue", json!({"document": uid.to_string()}));
+}
+
 fn cloud_server_and_token(app: &FigApp) -> Option<(String, Option<String>)> {
     let server = app.session.prefs.ai.account_server.trim().to_string();
     let token = app
@@ -164,6 +211,32 @@ fn cloud_server_and_token(app: &FigApp) -> Option<(String, Option<String>)> {
     Some((server, token))
 }
 
+fn collect_cloud_credentials(app: &FigApp) -> serde_json::Map<String, serde_json::Value> {
+    let mut map = serde_json::Map::new();
+    let Some(creds) = app.session.credentials.as_ref() else {
+        return map;
+    };
+    for conn in &app.session.prefs.ai.models.connections {
+        let profile = if conn.credential_profile_id.is_empty() { &conn.id } else { &conn.credential_profile_id };
+        let prov = conn.provider.id();
+        let r = figcraft_ai::credentials::CredentialRef::provider_key(prov, profile);
+        if let Ok(Some(secret)) = creds.read(&r)
+            && !secret.is_empty()
+        {
+            map.insert(format!("{prov}:{profile}"), serde_json::Value::String(secret));
+        }
+    }
+    for svc in ["pexels", "unsplash", "pixabay", "vectorize"] {
+        let r = figcraft_ai::credentials::CredentialRef::media_key(svc, "default");
+        if let Ok(Some(secret)) = creds.read(&r)
+            && !secret.is_empty()
+        {
+            map.insert(format!("{svc}:default"), serde_json::Value::String(secret));
+        }
+    }
+    map
+}
+
 /// Push AI settings/models/credentials to cloud MongoDB in the background when signed in.
 pub fn push_settings_async(app: &FigApp) {
     let Some((server, token)) = cloud_server_and_token(app) else {
@@ -171,12 +244,16 @@ pub fn push_settings_async(app: &FigApp) {
     };
     let models = serde_json::to_value(&app.session.prefs.ai.models).unwrap_or_default();
     let skills = serde_json::to_value(&app.session.prefs.ai.skills).unwrap_or_default();
+    let credentials = collect_cloud_credentials(app);
     let payload = json!({
         "aiModelSettings": models,
         "skills": skills,
+        "credentials": credentials,
         "prefs": {
             "language": app.session.prefs.language,
             "showTools": app.session.prefs.ai.show_tools,
+            "startOnHome": app.session.prefs.start_on_home,
+            "theme": app.session.prefs.theme,
         }
     });
     let factory = app.cloud_factory.clone();
@@ -188,7 +265,12 @@ pub fn push_settings_async(app: &FigApp) {
         });
     }
     #[cfg(target_arch = "wasm32")]
-    let _ = (server, token, payload, factory);
+    {
+        wasm_bindgen_futures::spawn_local(async move {
+            let mut session = factory.make(server, token);
+            let _ = session.put_settings_fut(payload).await;
+        });
+    }
 }
 
 /// Push a project/tab-scoped AI chat session to cloud MongoDB in the background when signed in.
@@ -211,7 +293,12 @@ pub fn push_project_chat_async(app: &FigApp, doc_uid: u64, title: &str, messages
         });
     }
     #[cfg(target_arch = "wasm32")]
-    let _ = (server, token, doc_id, payload, factory);
+    {
+        wasm_bindgen_futures::spawn_local(async move {
+            let mut session = factory.make(server, token);
+            let _ = session.put_chat_fut(doc_id, payload).await;
+        });
+    }
 }
 
 #[cfg(test)]

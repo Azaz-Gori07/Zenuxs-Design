@@ -191,6 +191,7 @@ pub struct AccountJob {
     /// The answer as it lands.
     pub rx: std::sync::mpsc::Receiver<Result<AccountReply, String>>,
     /// The thread the call runs on.
+    #[cfg(not(target_arch = "wasm32"))]
     pub _thread: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -895,6 +896,7 @@ pub struct StorageJob {
     /// The reply channel.
     pub rx: std::sync::mpsc::Receiver<Result<String, String>>,
     /// Keeps the worker alive until the reply lands.
+    #[cfg(not(target_arch = "wasm32"))]
     pub _thread: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -924,31 +926,68 @@ fn start_storage_job(app: &mut FigApp, kind: StorageJobKind) {
     let secret = read_key("s3", "secret-access-key");
     let factory = app.storage_factory.clone();
     let (tx, rx) = std::sync::mpsc::channel();
-    let thread = std::thread::Builder::new().name("figcraft-storage".into()).spawn(move || {
-        let session: Box<dyn figcraft_ai::StorageSession> = match provider {
-            figcraft_ai::StorageProvider::FigcraftServer => {
-                let Some((url, Some(token))) = (!server.0.is_empty()).then_some(server) else { return };
-                factory.make_server(url, token)
-            }
-            figcraft_ai::StorageProvider::S3Compatible => {
-                let (Some(access), Some(secret)) = (access, secret) else { return };
-                factory.make_s3(s3, access, secret)
-            }
-        };
-        let answer: Result<String, String> = match kind {
-            StorageJobKind::Test => session.test_connection().map_err(|e| e.message()),
-            StorageJobKind::List => session
-                .list()
-                .map(|docs| {
-                    serde_json::to_string(&docs.iter().map(|d| json!({"id": d.id, "name": d.name, "updatedAt": d.updated_at})).collect::<Vec<_>>())
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let thread = std::thread::Builder::new().name("figcraft-storage".into()).spawn(move || {
+            let session: Box<dyn figcraft_ai::StorageSession> = match provider {
+                figcraft_ai::StorageProvider::FigcraftServer => {
+                    let Some((url, Some(token))) = (!server.0.is_empty()).then_some(server) else { return };
+                    factory.make_server(url, token)
+                }
+                figcraft_ai::StorageProvider::S3Compatible => {
+                    let (Some(access), Some(secret)) = (access, secret) else { return };
+                    factory.make_s3(s3, access, secret)
+                }
+            };
+            let answer: Result<String, String> = match kind {
+                StorageJobKind::Test => session.test_connection().map_err(|e| e.message()),
+                StorageJobKind::List => session
+                    .list()
+                    .map(|docs| {
+                        serde_json::to_string(
+                            &docs.iter().map(|d| json!({"id": d.id, "name": d.name, "updatedAt": d.updated_at})).collect::<Vec<_>>(),
+                        )
                         .unwrap_or_default()
-                })
-                .map_err(|e| e.message()),
-        };
-        let _ = tx.send(answer);
-    });
-    if let Ok(thread) = thread {
-        app.ui.storage_job = Some(StorageJob { rx, _thread: Some(thread) });
+                    })
+                    .map_err(|e| e.message()),
+            };
+            let _ = tx.send(answer);
+        });
+        if let Ok(thread) = thread {
+            app.ui.storage_job = Some(StorageJob { rx, _thread: Some(thread) });
+        }
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (s3, access, secret, factory);
+        let cloud_factory = app.cloud_factory.clone();
+        app.ui.storage_job = Some(StorageJob { rx });
+        wasm_bindgen_futures::spawn_local(async move {
+            let answer: Result<String, String> = match provider {
+                figcraft_ai::StorageProvider::FigcraftServer => {
+                    if let (url, Some(token)) = server
+                        && !url.is_empty()
+                    {
+                        let mut session = cloud_factory.make(url, Some(token));
+                        match kind {
+                            StorageJobKind::Test => session.list_fut().await.map(|_| "Connected".to_string()).map_err(|e| e.message()),
+                            StorageJobKind::List => session
+                                .list_fut()
+                                .await
+                                .map(|docs| {
+                                    serde_json::to_string(&docs.iter().map(|d| json!({"id": d.id, "name": d.name})).collect::<Vec<_>>())
+                                        .unwrap_or_default()
+                                })
+                                .map_err(|e| e.message()),
+                        }
+                    } else {
+                        Err("Sign in to the cloud account first.".into())
+                    }
+                }
+                figcraft_ai::StorageProvider::S3Compatible => Err("S3 direct signing requires the desktop app.".into()),
+            };
+            let _ = tx.send(answer);
+        });
     }
 }
 
@@ -1253,7 +1292,7 @@ fn account_tab(app: &mut FigApp, ui: &mut Ui, editor: &mut Editor, ran: &mut Vec
         if widgets::button(ui, tr("Register"), false, ready).clicked() {
             start_account_job(app, editor, AccountJobKind::Register);
         }
-        if widgets::button(ui, tr("Sign out"), false, false).clicked() {
+        if widgets::button(ui, tr("Sign out"), false, crate::cloud_sync::has_cloud_token(app)).clicked() {
             start_account_job(app, editor, AccountJobKind::Logout);
         }
     });
@@ -1273,7 +1312,7 @@ fn account_tab(app: &mut FigApp, ui: &mut Ui, editor: &mut Editor, ran: &mut Vec
             if widgets::button(ui, tr("Open"), false, true).clicked() {
                 start_account_job(app, editor, AccountJobKind::Open(doc.id.clone()));
             }
-            if widgets::button(ui, tr("Delete"), false, false).clicked() {
+            if widgets::button(ui, tr("Delete"), false, true).clicked() {
                 start_account_job(app, editor, AccountJobKind::Delete(doc.id.clone()));
             }
         });
@@ -1307,20 +1346,41 @@ fn start_account_job(app: &mut FigApp, editor: &mut Editor, kind: AccountJobKind
         .as_ref()
         .and_then(|s| s.read(&figcraft_ai::credentials::CredentialRef::new("cloud", "session", "token")).ok().flatten());
     let (tx, rx) = std::sync::mpsc::channel();
-    let thread = std::thread::Builder::new().name("figcraft-account".into()).spawn(move || {
-        let mut session = factory.make(url, token);
-        let answer: Result<AccountReply, String> = match kind {
-            AccountJobKind::Login => session.login(&email, &password).map(AccountReply::Token).map_err(|e| e.message()),
-            AccountJobKind::Register => session.register(&email, &password, &name).map(|_| AccountReply::Registered).map_err(|e| e.message()),
-            AccountJobKind::Logout => session.logout().map(|_| AccountReply::LoggedOut).map_err(|e| e.message()),
-            AccountJobKind::List => session.list().map(AccountReply::Documents).map_err(|e| e.message()),
-            AccountJobKind::Open(ref id) => session.get(id).map(|bytes| AccountReply::Opened(id.clone(), bytes)).map_err(|e| e.message()),
-            AccountJobKind::Delete(ref id) => session.delete(id).map(|_| AccountReply::Deleted).map_err(|e| e.message()),
-        };
-        let _ = tx.send(answer);
-    });
-    if let Ok(thread) = thread {
-        app.ui.account_job = Some(AccountJob { rx, _thread: Some(thread) });
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let thread = std::thread::Builder::new().name("figcraft-account".into()).spawn(move || {
+            let mut session = factory.make(url, token);
+            let answer: Result<AccountReply, String> = match kind {
+                AccountJobKind::Login => session.login(&email, &password).map(AccountReply::Token).map_err(|e| e.message()),
+                AccountJobKind::Register => session.register(&email, &password, &name).map(|_| AccountReply::Registered).map_err(|e| e.message()),
+                AccountJobKind::Logout => session.logout().map(|_| AccountReply::LoggedOut).map_err(|e| e.message()),
+                AccountJobKind::List => session.list().map(AccountReply::Documents).map_err(|e| e.message()),
+                AccountJobKind::Open(ref id) => session.get(id).map(|bytes| AccountReply::Opened(id.clone(), bytes)).map_err(|e| e.message()),
+                AccountJobKind::Delete(ref id) => session.delete(id).map(|_| AccountReply::Deleted).map_err(|e| e.message()),
+            };
+            let _ = tx.send(answer);
+        });
+        if let Ok(thread) = thread {
+            app.ui.account_job = Some(AccountJob { rx, _thread: Some(thread) });
+        }
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        app.ui.account_job = Some(AccountJob { rx });
+        wasm_bindgen_futures::spawn_local(async move {
+            let mut session = factory.make(url, token);
+            let answer: Result<AccountReply, String> = match kind {
+                AccountJobKind::Login => session.login_fut(email, password).await.map(AccountReply::Token).map_err(|e| e.message()),
+                AccountJobKind::Register => {
+                    session.register_fut(email, password, name).await.map(|_| AccountReply::Registered).map_err(|e| e.message())
+                }
+                AccountJobKind::Logout => session.logout_fut().await.map(|_| AccountReply::LoggedOut).map_err(|e| e.message()),
+                AccountJobKind::List => session.list_fut().await.map(AccountReply::Documents).map_err(|e| e.message()),
+                AccountJobKind::Open(id) => session.get_fut(id.clone()).await.map(|bytes| AccountReply::Opened(id, bytes)).map_err(|e| e.message()),
+                AccountJobKind::Delete(id) => session.delete_fut(id).await.map(|_| AccountReply::Deleted).map_err(|e| e.message()),
+            };
+            let _ = tx.send(answer);
+        });
     }
 }
 

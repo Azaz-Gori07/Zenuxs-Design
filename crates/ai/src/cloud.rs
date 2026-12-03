@@ -4,6 +4,7 @@
 //! it: a sign-in or an upload runs on a worker thread, and the token the server hands back goes
 //! to the credential store, never to the settings.
 
+use crate::media::BoxFuture;
 use crate::transport::TransportError;
 
 /// One document the account keeps.
@@ -52,6 +53,54 @@ pub trait CloudSession: Send {
     /// Save a project-scoped AI chat session.
     fn put_chat(&mut self, _doc_id: &str, _chat: &serde_json::Value) -> Result<(), TransportError> {
         Err(TransportError::Other("cloud chats are not supported".into()))
+    }
+    /// Async register (runs over `fetch` on wasm32, sync wrapper elsewhere).
+    fn register_fut(&mut self, email: String, password: String, name: String) -> BoxFuture<'_, Result<String, TransportError>> {
+        Box::pin(std::future::ready(self.register(&email, &password, &name)))
+    }
+    /// Async sign in.
+    fn login_fut(&mut self, email: String, password: String) -> BoxFuture<'_, Result<String, TransportError>> {
+        Box::pin(std::future::ready(self.login(&email, &password)))
+    }
+    /// Async sign out.
+    fn logout_fut(&mut self) -> BoxFuture<'_, Result<(), TransportError>> {
+        Box::pin(std::future::ready(self.logout()))
+    }
+    /// Async document listing.
+    fn list_fut(&mut self) -> BoxFuture<'_, Result<Vec<CloudDocument>, TransportError>> {
+        Box::pin(std::future::ready(self.list()))
+    }
+    /// Async document upload.
+    fn put_fut(&mut self, id: String, bytes: Vec<u8>) -> BoxFuture<'_, Result<(), TransportError>> {
+        Box::pin(std::future::ready(self.put(&id, &bytes)))
+    }
+    /// Async document download.
+    fn get_fut(&mut self, id: String) -> BoxFuture<'_, Result<Vec<u8>, TransportError>> {
+        Box::pin(std::future::ready(self.get(&id)))
+    }
+    /// Async document deletion.
+    fn delete_fut(&mut self, id: String) -> BoxFuture<'_, Result<(), TransportError>> {
+        Box::pin(std::future::ready(self.delete(&id)))
+    }
+    /// Async cloud settings fetch.
+    fn get_settings_fut(&mut self) -> BoxFuture<'_, Result<serde_json::Value, TransportError>> {
+        Box::pin(std::future::ready(self.get_settings()))
+    }
+    /// Async cloud settings upload.
+    fn put_settings_fut(&mut self, settings: serde_json::Value) -> BoxFuture<'_, Result<(), TransportError>> {
+        Box::pin(std::future::ready(self.put_settings(&settings)))
+    }
+    /// Async project-scoped chat list fetch.
+    fn list_chats_fut(&mut self) -> BoxFuture<'_, Result<Vec<serde_json::Value>, TransportError>> {
+        Box::pin(std::future::ready(self.list_chats()))
+    }
+    /// Async project-scoped chat fetch.
+    fn get_chat_fut(&mut self, doc_id: String) -> BoxFuture<'_, Result<serde_json::Value, TransportError>> {
+        Box::pin(std::future::ready(self.get_chat(&doc_id)))
+    }
+    /// Async project-scoped chat upload.
+    fn put_chat_fut(&mut self, doc_id: String, chat: serde_json::Value) -> BoxFuture<'_, Result<(), TransportError>> {
+        Box::pin(std::future::ready(self.put_chat(&doc_id, &chat)))
     }
 }
 

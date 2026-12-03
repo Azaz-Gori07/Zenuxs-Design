@@ -27,9 +27,7 @@ pub mod sse;
 // The desktop build's socket half, and what hangs off it.
 #[cfg(not(target_arch = "wasm32"))]
 pub mod acp;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod cloud;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod mcp;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod s3;

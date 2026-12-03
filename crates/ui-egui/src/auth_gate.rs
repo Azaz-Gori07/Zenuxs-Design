@@ -3,9 +3,7 @@
 //! Renders a high-density procedural pixel/vector animation filling the window,
 //! with a centered welcome prompt and Login / Create Account card overlay.
 
-use std::sync::mpsc::Receiver;
-#[cfg(not(target_arch = "wasm32"))]
-use std::sync::mpsc::channel;
+use std::sync::mpsc::{Receiver, channel};
 
 use egui::{Color32, CornerRadius, Pos2, Rect, Sense, Stroke, Ui, Vec2, pos2, vec2};
 use serde_json::Value;
@@ -84,21 +82,39 @@ pub fn drain(app: &mut FigApp) {
     }
 }
 
-fn apply_auth_success(app: &mut FigApp, ok: AuthSuccess) {
-    let server = ok.server_url.trim().to_string();
+/// Hydrate user settings, credentials, cloud document catalog, and project chats into `app`.
+#[allow(clippy::too_many_arguments)]
+pub fn hydrate_cloud_workspace(
+    app: &mut FigApp,
+    server: &str,
+    token: &str,
+    email: &str,
+    name: &str,
+    settings: Option<&Value>,
+    documents: &[figcraft_ai::CloudDocument],
+    chats: &[(String, Value)],
+) {
+    let server = server.trim().to_string();
     let _ = app.session.execute("ai.account.server", &serde_json::json!({"url": server}));
     let _ = app
         .session
-        .execute("ai.credential.set", &serde_json::json!({"integration": "cloud", "profileId": "session", "field": "token", "value": ok.token}));
-    let _ = app.session.execute("collab.user", &serde_json::json!({"name": if ok.name.is_empty() { &ok.email } else { &ok.name }}));
-    if let Some(settings) = ok.settings.as_ref().and_then(|s| s.get("settings")).filter(|v| !v.is_null()) {
-        hydrate_settings(app, settings);
+        .execute("ai.credential.set", &serde_json::json!({"integration": "cloud", "profileId": "session", "field": "token", "value": token}));
+    let _ = app.session.execute("collab.user", &serde_json::json!({"name": if name.is_empty() { email } else { name }}));
+    let docs_json: Vec<Value> = documents.iter().map(|d| serde_json::json!({"id": d.id, "name": d.name})).collect();
+    let _ = app.session.execute("ai.cloud.documents.set", &serde_json::json!({"documents": docs_json}));
+    if let Some(root) = settings {
+        let inner = root.get("settings").filter(|v| !v.is_null()).unwrap_or(root);
+        hydrate_settings(app, inner);
     }
-    hydrate_chats(app, &ok.chats);
-    app.ui.ai_settings.account_email = ok.email;
-    app.ui.ai_settings.account_name = ok.name;
+    hydrate_chats(app, chats);
+    app.ui.ai_settings.account_email = email.to_string();
+    app.ui.ai_settings.account_name = name.to_string();
     app.ui.auth_gate.error = None;
     app.ui.auth_gate.authenticated = true;
+}
+
+fn apply_auth_success(app: &mut FigApp, ok: AuthSuccess) {
+    hydrate_cloud_workspace(app, &ok.server_url, &ok.token, &ok.email, &ok.name, ok.settings.as_ref(), &ok.documents, &ok.chats);
     app.ui.home = !ok.documents.is_empty() && !app.has_files();
     app.toast(tr("Signed in to cloud workspace"));
 }
@@ -120,6 +136,25 @@ fn hydrate_settings(app: &mut FigApp, settings: &Value) {
         && let Ok(models) = serde_json::from_value::<figcraft_ai::AIModelSettings>(ai_json.clone())
     {
         app.session.prefs.ai.models = models;
+    }
+    if let Some(skills_json) = settings.get("skills")
+        && let Ok(skills) = serde_json::from_value::<figcraft_ai::PromptSkillStore>(skills_json.clone())
+    {
+        app.session.prefs.ai.skills = skills;
+    }
+    if let Some(prefs_json) = settings.get("prefs") {
+        if let Some(lang) = prefs_json.get("language").and_then(Value::as_str) {
+            app.session.prefs.language = lang.to_string();
+        }
+        if let Some(show_tools) = prefs_json.get("showTools").and_then(Value::as_bool) {
+            app.session.prefs.ai.show_tools = show_tools;
+        }
+        if let Some(home) = prefs_json.get("startOnHome").and_then(Value::as_bool) {
+            app.session.prefs.start_on_home = home;
+        }
+        if let Some(theme) = prefs_json.get("theme").and_then(Value::as_str) {
+            app.session.prefs.theme = theme.to_string();
+        }
     }
 }
 
@@ -312,9 +347,32 @@ fn start_auth_job(app: &mut FigApp) {
     }
     #[cfg(target_arch = "wasm32")]
     {
-        let _ = (url, email, password, name, register, factory);
-        app.ui.auth_gate.busy = false;
-        app.ui.auth_gate.error = Some("Browser builds sign in on the Landing Page.".into());
+        let (tx, rx) = channel();
+        app.ui.auth_gate.job = Some(AuthJob { rx });
+        wasm_bindgen_futures::spawn_local(async move {
+            let mut session = factory.make(url.clone(), None);
+            let res = async {
+                if register {
+                    session.register_fut(email.clone(), password.clone(), name.clone()).await.map_err(|e| e.message())?;
+                }
+                let token = session.login_fut(email.clone(), password.clone()).await.map_err(|e| e.message())?;
+                let settings = session.get_settings_fut().await.ok();
+                let documents = session.list_fut().await.unwrap_or_default();
+                let mut chats = Vec::new();
+                if let Ok(summaries) = session.list_chats_fut().await {
+                    for item in summaries {
+                        if let Some(doc_id) = item.get("documentId").and_then(Value::as_str)
+                            && let Ok(chat_val) = session.get_chat_fut(doc_id.to_string()).await
+                        {
+                            chats.push((doc_id.to_string(), chat_val));
+                        }
+                    }
+                }
+                Ok(AuthSuccess { server_url: url, token, email, name, settings, documents, chats })
+            }
+            .await;
+            let _ = tx.send(res);
+        });
     }
 }
 

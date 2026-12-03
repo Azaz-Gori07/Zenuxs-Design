@@ -2417,8 +2417,7 @@ async fn source_image(factory: &dyn figcraft_ai::MediaFactory, keys: &MediaKeys,
     let mut library_calls = 0usize;
     let mut session = factory.make(keys.0.clone(), keys.1.clone(), keys.2.clone(), keys.3.clone());
 
-    #[cfg(not(target_arch = "wasm32"))]
-    let started_at = std::time::Instant::now();
+    let started_at = web_time::Instant::now();
     let per_slot_budget = if requests.len() >= 4 {
         1
     } else if requests.len() > 1 {
@@ -2427,7 +2426,6 @@ async fn source_image(factory: &dyn figcraft_ai::MediaFactory, keys: &MediaKeys,
         figcraft_ai::MAX_VISION_CALLS
     };
     for request in requests {
-        #[cfg(not(target_arch = "wasm32"))]
         if started_at.elapsed() >= std::time::Duration::from_secs(25) {
             results.push(json!({
                 "id": request.id,

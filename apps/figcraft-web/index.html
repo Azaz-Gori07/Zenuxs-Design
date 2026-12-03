@@ -178,17 +178,37 @@
             throw new Error(loginData.error || "Sign in failed");
           }
 
-          const settingsRes = await fetch(server + "/cloud/settings", {
-            headers: { "Authorization": "Bearer " + loginData.token }
-          }).then(r => r.ok ? r.json() : null).catch(() => null);
+          const headers = { "Authorization": "Bearer " + loginData.token };
+          const [sessionRes, settingsRes, listRes, chatsListRes] = await Promise.all([
+            fetch(server + "/account/session", { headers }).then(r => r.ok ? r.json() : null).catch(() => null),
+            fetch(server + "/cloud/settings", { headers }).then(r => r.ok ? r.json() : null).catch(() => null),
+            fetch(server + "/cloud/list", { headers }).then(r => r.ok ? r.json() : null).catch(() => null),
+            fetch(server + "/cloud/chats", { headers }).then(r => r.ok ? r.json() : null).catch(() => null)
+          ]);
+
+          const chatPairs = [];
+          const summaries = (chatsListRes && Array.isArray(chatsListRes.chats)) ? chatsListRes.chats : [];
+          await Promise.all(summaries.map(async (item) => {
+            const docId = item && item.documentId ? String(item.documentId) : "";
+            if (!docId) return;
+            const c = await fetch(server + "/cloud/chat/" + encodeURIComponent(docId), { headers })
+              .then(r => r.ok ? r.json() : null)
+              .catch(() => null);
+            if (c) chatPairs.push([docId, c]);
+          }));
+
+          const displayName = (sessionRes && sessionRes.name) ? sessionRes.name : name;
+          const docsList = (listRes && Array.isArray(listRes.documents)) ? listRes.documents : [];
 
           window.__SYCNUI_AUTH = {
             server,
             token: loginData.token,
-            userId: loginData.userId || "",
-            email,
-            name,
-            settingsJson: settingsRes ? JSON.stringify(settingsRes) : ""
+            userId: loginData.userId || (sessionRes && sessionRes.userId) || "",
+            email: (sessionRes && sessionRes.email) || email,
+            name: displayName || "",
+            settingsJson: settingsRes ? JSON.stringify(settingsRes) : "",
+            documentsJson: JSON.stringify(docsList),
+            chatsJson: JSON.stringify(chatPairs)
           };
           landing.style.display = "none";
           canvas.style.display = "block";
