@@ -337,12 +337,14 @@ impl FigApp {
             let _ = crate::chat::drain(self, ctx);
             ctx.request_repaint_after(std::time::Duration::from_millis(50));
         }
-        // Pending cloud uploads: take the next due job, and collect the one in flight.
-        if crate::cloud_sync::drain(self) {
-            ctx.request_repaint();
+        // Pending cloud uploads: pause while Desktop Auth Gate blocks the workspace.
+        if !self.ui.auth_gate.required || self.ui.auth_gate.authenticated {
+            if crate::cloud_sync::drain(self) {
+                ctx.request_repaint();
+            }
+            crate::cloud_sync::auto_enqueue_dirty(self);
+            crate::cloud_sync::start_due(self);
         }
-        crate::cloud_sync::auto_enqueue_dirty(self);
-        crate::cloud_sync::start_due(self);
         updates_ui::tick(self, ctx);
         self.logic_ticked = true;
     }
