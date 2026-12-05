@@ -65,6 +65,12 @@
     src="https://amazing-lab-9143.clerk.accounts.dev/npm/@clerk/clerk-js@6/dist/clerk.browser.js"
     type="text/javascript">
   </script>
+  <script
+    async
+    crossorigin="anonymous"
+    src="https://amazing-lab-9143.clerk.accounts.dev/npm/@clerk/ui@1/dist/ui.browser.js"
+    type="text/javascript">
+  </script>
 </head>
 <body>
   <div id="sycnui_landing">
@@ -277,6 +283,20 @@
         }
       }
 
+      async function ensureClerkUi() {
+        if (window.__internal_ClerkUICtor) return window.__internal_ClerkUICtor;
+        await new Promise((resolve, reject) => {
+          const s = document.createElement("script");
+          s.src = "https://amazing-lab-9143.clerk.accounts.dev/npm/@clerk/ui@1/dist/ui.browser.js";
+          s.async = true;
+          s.crossOrigin = "anonymous";
+          s.onload = resolve;
+          s.onerror = () => reject(new Error("Failed to load Clerk UI bundle"));
+          document.head.appendChild(s);
+        });
+        return window.__internal_ClerkUICtor;
+      }
+
       window.addEventListener("load", async () => {
         const clerk = window.Clerk;
         if (!clerk) {
@@ -285,7 +305,8 @@
           return;
         }
         try {
-          await clerk.load();
+          const ClerkUI = await ensureClerkUi();
+          await clerk.load(ClerkUI ? { ui: { ClerkUI } } : undefined);
           if (clerk.user && clerk.session) {
             await completeClerkSession(clerk);
             return;
